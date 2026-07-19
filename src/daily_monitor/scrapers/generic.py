@@ -220,7 +220,7 @@ class GenericScraper:
         )
         page = await context.new_page()
         try:
-            await page.goto(url, wait_until="networkidle", timeout=60_000)
+            await page.goto(url, wait_until="load", timeout=30_000)
             html = await page.content()
 
             if is_challenge_page(html):
