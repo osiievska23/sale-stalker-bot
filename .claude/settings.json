@@ -5,7 +5,8 @@
       "Bash(pip3 --version)",
       "Bash(python3 -m pip --version)",
       "Read(//snap/bin/**)",
-      "Bash(snap list *)"
+      "Bash(snap list *)",
+      "Bash(.venv/bin/pip install *)"
     ]
   }
 }
