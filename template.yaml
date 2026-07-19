@@ -152,7 +152,7 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref ConversationStateTable
         - DynamoDBCrudPolicy:
-            TableName: !Ref ShopRegistryTable
+            TableName: !Ref ShopsTable
         - Statement:
             - Effect: Allow
               Action: lambda:InvokeFunction
