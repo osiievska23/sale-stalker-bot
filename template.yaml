@@ -64,21 +64,30 @@ Resources:
           Projection:
             ProjectionType: ALL
 
-  ShopsTable:
+  MonitoringsTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: !Sub "${AWS::StackName}-shops"
+      TableName: !Sub "${AWS::StackName}-monitorings"
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: item_id
           AttributeType: S
         - AttributeName: shop_id
           AttributeType: S
+        - AttributeName: telegram_user_id
+          AttributeType: S
       KeySchema:
         - AttributeName: item_id
           KeyType: HASH
         - AttributeName: shop_id
           KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI-telegram_user_id
+          KeySchema:
+            - AttributeName: telegram_user_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
 
   ConversationStateTable:
     Type: AWS::DynamoDB::Table
@@ -94,6 +103,18 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: ttl
         Enabled: true
+
+  ShopsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-shops"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: domain
+          AttributeType: S
+      KeySchema:
+        - AttributeName: domain
+          KeyType: HASH
 
   # ── Lambda Layer ─────────────────────────────────────────────────────────────
 
@@ -130,6 +151,8 @@ Resources:
             TableName: !Ref ShopsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ConversationStateTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShopRegistryTable
         - Statement:
             - Effect: Allow
               Action: lambda:InvokeFunction
@@ -158,6 +181,8 @@ Resources:
             TableName: !Ref UsersTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ItemsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MonitoringsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ShopsTable
       Events:

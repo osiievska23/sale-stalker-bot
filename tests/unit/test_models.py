@@ -8,8 +8,8 @@ from shared.models import (
     ConversationState,
     ConversationStep,
     Item,
+    Monitoring,
     Price,
-    Shop,
     User,
 )
 
@@ -123,29 +123,31 @@ class TestItem:
         assert item.created_at is None
 
 
-class TestShop:
+class TestMonitoring:
     def test_defaults(self):
-        shop = Shop(
+        monitoring = Monitoring(
             shop_id="s1",
             item_id="i1",
+            telegram_user_id="u1",
             shop_name="Rozetka",
             product_url="https://rozetka.com.ua/test",
         )
-        assert shop.availability_status == AvailabilityStatus.UNKNOWN
-        assert shop.current_price is None
+        assert monitoring.availability_status == AvailabilityStatus.UNKNOWN
+        assert monitoring.current_price is None
 
     def test_with_price_and_status(self):
-        shop = Shop(
+        monitoring = Monitoring(
             shop_id="s1",
             item_id="i1",
+            telegram_user_id="u1",
             shop_name="Rozetka",
             product_url="https://rozetka.com.ua/test",
             current_price=Price(amount="1000", currency="UAH"),
             availability_status=AvailabilityStatus.IN_STOCK,
         )
-        assert isinstance(shop.current_price.amount, Decimal)
-        assert shop.current_price.amount == Decimal("1000")
-        assert shop.availability_status == AvailabilityStatus.IN_STOCK
+        assert isinstance(monitoring.current_price.amount, Decimal)
+        assert monitoring.current_price.amount == Decimal("1000")
+        assert monitoring.availability_status == AvailabilityStatus.IN_STOCK
 
 
 class TestConversationState:

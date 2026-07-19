@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 from aiogram import F, Router
 from aiogram.types import (
@@ -14,19 +15,23 @@ from aiogram.types import (
 
 from daily_monitor.scrapers import get_scraper
 from daily_monitor.scrapers.base import is_safe_url
-from shared.db import create_item, create_shop, delete_state, get_state, put_state
+from shared.db import create_item, create_monitoring, delete_state, get_or_create_shop_by_domain, get_state, put_state
 from shared.models import (
     AvailabilityStatus,
     ConversationState,
     ConversationStep,
     Item,
+    Monitoring,
     Price,
-    Shop,
 )
 
 router = Router()
 
 _URL_RE = re.compile(r"https?://\S+", re.I)
+
+
+def _domain(url: str) -> str:
+    return (urlparse(url).hostname or "").removeprefix("www.")
 
 
 def _is_url(text: str) -> bool:
@@ -175,9 +180,12 @@ async def handle_confirm_callback(callback: CallbackQuery) -> None:
         price = None
         if s.get("price_amount"):
             price = Price(amount=s["price_amount"], currency=s.get("price_currency", "UAH"))
-        create_shop(Shop(
-            shop_id=str(uuid.uuid4()),
+        domain = _domain(s["url"])
+        shop_id = get_or_create_shop_by_domain(domain, s["shop_name"])
+        create_monitoring(Monitoring(
+            shop_id=shop_id,
             item_id=item_id,
+            telegram_user_id=user_id,
             shop_name=s["shop_name"],
             product_url=s["url"],
             current_price=price,

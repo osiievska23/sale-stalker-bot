@@ -62,14 +62,22 @@ TABLES = [
         "BillingMode": "PAY_PER_REQUEST",
     },
     {
-        "TableName": f"{PREFIX}-shops",
+        "TableName": f"{PREFIX}-monitorings",
         "AttributeDefinitions": [
             {"AttributeName": "item_id", "AttributeType": "S"},
             {"AttributeName": "shop_id", "AttributeType": "S"},
+            {"AttributeName": "telegram_user_id", "AttributeType": "S"},
         ],
         "KeySchema": [
             {"AttributeName": "item_id", "KeyType": "HASH"},
             {"AttributeName": "shop_id", "KeyType": "RANGE"},
+        ],
+        "GlobalSecondaryIndexes": [
+            {
+                "IndexName": "GSI-telegram_user_id",
+                "KeySchema": [{"AttributeName": "telegram_user_id", "KeyType": "HASH"}],
+                "Projection": {"ProjectionType": "ALL"},
+            }
         ],
         "BillingMode": "PAY_PER_REQUEST",
     },
@@ -80,6 +88,16 @@ TABLES = [
         ],
         "KeySchema": [
             {"AttributeName": "telegram_user_id", "KeyType": "HASH"},
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+    },
+    {
+        "TableName": f"{PREFIX}-shops",
+        "AttributeDefinitions": [
+            {"AttributeName": "domain", "AttributeType": "S"},
+        ],
+        "KeySchema": [
+            {"AttributeName": "domain", "KeyType": "HASH"},
         ],
         "BillingMode": "PAY_PER_REQUEST",
     },

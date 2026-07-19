@@ -62,9 +62,10 @@ class Item(BaseModel):
     last_manual_check_at: datetime | None = None
 
 
-class Shop(BaseModel):
+class Monitoring(BaseModel):
     shop_id: str
     item_id: str
+    telegram_user_id: str
     shop_name: str
     product_url: str
     current_price: Price | None = None

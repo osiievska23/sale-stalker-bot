@@ -3,14 +3,16 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from shared.config import settings
-from shared.models import ConversationState, ConversationStep, Item, Shop, User
+from shared.models import ConversationState, ConversationStep, Item, Monitoring, User
 
 # boto3 returns DynamoDB Numbers as Decimal; ensure consistent rounding context.
 import decimal
@@ -114,58 +116,92 @@ def delete_item(telegram_user_id: str, item_id: str) -> None:
     )
 
 
-# ── Shop Repository ───────────────────────────────────────────────────────────
+# ── Shop Registry ─────────────────────────────────────────────────────────────
 
-def _shop_to_record(shop: Shop) -> dict:
+def get_or_create_shop_by_domain(domain: str, shop_name: str) -> str:
+    """Return a stable shop_id for this domain, creating a registry entry if needed.
+
+    Using domain (e.g. "citrus.ua") as the unique key ensures that all items
+    monitored from the same shop share one shop_id, preventing duplicate rows.
+    The conditional put + re-fetch handles the rare concurrent-creation race.
+    """
+    table = _table("shops")
+    item = table.get_item(Key={"domain": domain}).get("Item")
+    if item:
+        return item["shop_id"]
+    shop_id = str(uuid.uuid4())
+    try:
+        table.put_item(
+            Item={"domain": domain, "shop_id": shop_id, "shop_name": shop_name},
+            ConditionExpression="attribute_not_exists(#d)",
+            ExpressionAttributeNames={"#d": "domain"},
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            item = table.get_item(Key={"domain": domain}).get("Item", {})
+            return item["shop_id"]
+        raise
+    return shop_id
+
+
+# ── Monitoring Repository ──────────────────────────────────────────────────────
+
+def _monitoring_to_record(monitoring: Monitoring) -> dict:
     record: dict = {
-        "shop_id": shop.shop_id,
-        "item_id": shop.item_id,
-        "shop_name": shop.shop_name,
-        "product_url": shop.product_url,
-        "availability_status": shop.availability_status.value,
+        "shop_id": monitoring.shop_id,
+        "item_id": monitoring.item_id,
+        "telegram_user_id": monitoring.telegram_user_id,
+        "shop_name": monitoring.shop_name,
+        "product_url": monitoring.product_url,
+        "availability_status": monitoring.availability_status.value,
     }
-    if shop.current_price is not None:
+    if monitoring.current_price is not None:
         record["current_price"] = {
-            "amount": shop.current_price.amount,
-            "currency": shop.current_price.currency,
+            "amount": monitoring.current_price.amount,
+            "currency": monitoring.current_price.currency,
         }
-    if shop.created_at is not None:
-        record["created_at"] = shop.created_at.isoformat()
-    if shop.updated_at is not None:
-        record["updated_at"] = shop.updated_at.isoformat()
-    if shop.created_by is not None:
-        record["created_by"] = shop.created_by
-    if shop.updated_by is not None:
-        record["updated_by"] = shop.updated_by
+    if monitoring.created_at is not None:
+        record["created_at"] = monitoring.created_at.isoformat()
+    if monitoring.updated_at is not None:
+        record["updated_at"] = monitoring.updated_at.isoformat()
+    if monitoring.created_by is not None:
+        record["created_by"] = monitoring.created_by
+    if monitoring.updated_by is not None:
+        record["updated_by"] = monitoring.updated_by
     return record
 
 
-def create_shop(shop: Shop) -> None:
+def create_monitoring(monitoring: Monitoring) -> None:
     now = datetime.now(timezone.utc).isoformat()
-    record = _shop_to_record(shop)
+    record = _monitoring_to_record(monitoring)
     if "created_at" not in record:
         record["created_at"] = now
     if "updated_at" not in record:
         record["updated_at"] = now
-    _table("shops").put_item(Item=record)
+    _table("monitorings").put_item(Item=record)
 
 
-def get_shops_for_item(item_id: str) -> list[Shop]:
-    response = _table("shops").query(
+def get_monitorings_for_item(item_id: str) -> list[Monitoring]:
+    response = _table("monitorings").query(
         KeyConditionExpression=Key("item_id").eq(item_id)
     )
-    return [Shop(**rec) for rec in response.get("Items", [])]
+    return [Monitoring(**rec) for rec in response.get("Items", [])]
 
 
-def get_all_shops_for_user(telegram_user_id: str) -> list[tuple[str, str, str]]:
-    result = []
-    for item in get_items_for_user(telegram_user_id):
-        for shop in get_shops_for_item(item.item_id):
-            result.append((item.item_id, item.name, shop.product_url))
-    return result
+def get_all_monitorings_for_user(telegram_user_id: str) -> list[tuple[str, str, str]]:
+    item_names = {item.item_id: item.name for item in get_items_for_user(telegram_user_id)}
+    response = _table("monitorings").query(
+        IndexName="GSI-telegram_user_id",
+        KeyConditionExpression=Key("telegram_user_id").eq(telegram_user_id),
+    )
+    return [
+        (m["item_id"], item_names[m["item_id"]], m["product_url"])
+        for m in response.get("Items", [])
+        if m["item_id"] in item_names
+    ]
 
 
-def update_shop(shop: Shop) -> None:
+def update_monitoring(monitoring: Monitoring) -> None:
     now = datetime.now(timezone.utc).isoformat()
     update_parts = [
         "shop_name = :sn",
@@ -174,26 +210,26 @@ def update_shop(shop: Shop) -> None:
         "updated_at = :ua",
     ]
     expr_values: dict = {
-        ":sn": shop.shop_name,
-        ":pu": shop.product_url,
-        ":as": shop.availability_status.value,
+        ":sn": monitoring.shop_name,
+        ":pu": monitoring.product_url,
+        ":as": monitoring.availability_status.value,
         ":ua": now,
     }
-    if shop.current_price is not None:
+    if monitoring.current_price is not None:
         update_parts.append("current_price = :cp")
         expr_values[":cp"] = {
-            "amount": shop.current_price.amount,
-            "currency": shop.current_price.currency,
+            "amount": monitoring.current_price.amount,
+            "currency": monitoring.current_price.currency,
         }
-    _table("shops").update_item(
-        Key={"item_id": shop.item_id, "shop_id": shop.shop_id},
+    _table("monitorings").update_item(
+        Key={"item_id": monitoring.item_id, "shop_id": monitoring.shop_id},
         UpdateExpression="SET " + ", ".join(update_parts),
         ExpressionAttributeValues=expr_values,
     )
 
 
-def delete_shop(item_id: str, shop_id: str) -> None:
-    _table("shops").delete_item(Key={"item_id": item_id, "shop_id": shop_id})
+def delete_monitoring(item_id: str, shop_id: str) -> None:
+    _table("monitorings").delete_item(Key={"item_id": item_id, "shop_id": shop_id})
 
 
 # ── ConversationState Repository ──────────────────────────────────────────────

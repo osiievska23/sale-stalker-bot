@@ -21,7 +21,7 @@ from aiogram.types import (
 
 from bot_handler.handler import dp
 from daily_monitor.scrapers.base import ScrapedProduct
-from shared.db import get_items_for_user, get_shops_for_item, get_state, put_state
+from shared.db import get_items_for_user, get_monitorings_for_item, get_state, put_state
 from shared.models import AvailabilityStatus, ConversationState, ConversationStep, Price
 
 _USER_ID = 123
@@ -132,14 +132,30 @@ def tables():
             }],
         )
         ddb.create_table(
-            TableName="shops",
+            TableName="monitorings",
             AttributeDefinitions=[
                 {"AttributeName": "item_id", "AttributeType": "S"},
                 {"AttributeName": "shop_id", "AttributeType": "S"},
+                {"AttributeName": "telegram_user_id", "AttributeType": "S"},
             ],
             KeySchema=[
                 {"AttributeName": "item_id", "KeyType": "HASH"},
                 {"AttributeName": "shop_id", "KeyType": "RANGE"},
+            ],
+            GlobalSecondaryIndexes=[{
+                "IndexName": "GSI-telegram_user_id",
+                "KeySchema": [{"AttributeName": "telegram_user_id", "KeyType": "HASH"}],
+                "Projection": {"ProjectionType": "ALL"},
+            }],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        ddb.create_table(
+            TableName="shops",
+            AttributeDefinitions=[
+                {"AttributeName": "domain", "AttributeType": "S"},
+            ],
+            KeySchema=[
+                {"AttributeName": "domain", "KeyType": "HASH"},
             ],
             BillingMode="PAY_PER_REQUEST",
         )
@@ -323,12 +339,13 @@ class TestConfirmCreate:
         await dp.feed_update(bot, _cb_update("CM:yes"))
 
         items = get_items_for_user(_USER_STR)
-        shops = get_shops_for_item(items[0].item_id)
-        assert len(shops) == 1
-        assert shops[0].product_url == "https://testshop.example.com/ps5"
-        assert shops[0].shop_name == "Testshop"
-        assert shops[0].current_price is not None
-        assert shops[0].current_price.amount == Decimal("18999")
+        monitorings = get_monitorings_for_item(items[0].item_id)
+        assert len(monitorings) == 1
+        assert monitorings[0].telegram_user_id == _USER_STR
+        assert monitorings[0].product_url == "https://testshop.example.com/ps5"
+        assert monitorings[0].shop_name == "Testshop"
+        assert monitorings[0].current_price is not None
+        assert monitorings[0].current_price.amount == Decimal("18999")
 
     async def test_deletes_fsm_state_after_confirm(self, tables, bot_session):
         bot, _ = bot_session
