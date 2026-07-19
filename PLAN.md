@@ -33,14 +33,15 @@ security issues, and design decisions must be resolved.
 
 ```
 API Gateway v2 (HTTP API)
-    └── Lambda: bot-handler (zip)  ← Telegram webhook receiver + FSM
-            └── DynamoDB           ← all state
+    └── Lambda: bot-handler (zip, ~8MB)        ← Telegram webhook receiver + FSM
+            └── DynamoDB                       ← all state
 EventBridge Scheduler (cron 0 5 * * *)
-    └── Lambda: daily-monitor (zip)  ← httpx scrape loop
-            └── DynamoDB             ← read items/shops, write updated prices
-            └── Telegram API         ← send notifications on change
-SSM Parameter Store                ← bot token, webhook secret
-CloudWatch Logs + Alarms           ← ops visibility
+    └── Lambda: daily-monitor (Docker image)   ← two-pass scrape loop (httpx → Playwright)
+            └── DynamoDB                       ← read items/shops, write updated prices
+            └── Telegram API                   ← send notifications on change
+ECR                                            ← daily-monitor Docker image (~400MB)
+SSM Parameter Store                            ← bot token, webhook secret
+CloudWatch Logs + Alarms                       ← ops visibility
 ```
 
 ### Why no SQS?
@@ -333,51 +334,96 @@ UUIDs are 36 bytes; if you embed item_id + action, you're near the limit.
 **Fix**: Use ULIDs (26 chars) as IDs. Encode callback as `ACT:ITEMID` — e.g., `VIEW:01J2...`
 (31 bytes), leaving room for action prefixes.
 
-### 4. Scraper Architecture — httpx + selectolax with Per-Shop Scrapers
+### 4. Scraper Architecture — Two-Pass Hybrid (httpx → Playwright)
 
-**Lightweight, static-HTML-first approach** using `httpx` (async HTTP) + `selectolax` (fast HTML parser).
+**Verified scraping requirements** (from T1 httpx probe + T2 Playwright PoC, 10 sites tested):
 
-No browser binary needed — `daily_monitor` packages as a standard zip Lambda alongside `bot_handler`.
+| Site | httpx result | Playwright | Price via | Anti-bot |
+|---|---|---|---|---|
+| Rozetka | 403 blocked | ✓ required | CSS `.product-price__big` | Cloudflare |
+| Mega Mattress | 518-byte stub | ✓ required | OG meta `product:price:amount` | custom JS PoW |
+| Kronas | 403 blocked | ✓ required | `itemprop="price"` | Cloudflare |
+| Foxtrot | 200, price JS-rendered | ✓ required | JSON-LD | price not in static HTML |
+| Meblevysvit | ✓ works | — | JSON-LD | none |
+| Hafele Shop | ✓ works | — | analytics datalayer script | none |
+| Comfy | ✓ works | — | JSON-LD | none |
+| Agromat | ✓ works | — | JSON-LD | none |
+| Epicentrk | ✓ works | — | `itemprop="price"` | none |
+| Laterem | ✓ works | — | JSON-LD | none |
 
-**Static scraping viability — must verify before committing:**  
-Before finalising this approach, manually test Rozetka and Epicentr with a plain HTTP GET (no browser, no JavaScript). Many Ukrainian e-commerce sites serve product data via JavaScript hydration, which means `httpx` would receive a shell HTML page with no price or availability data. The `GenericScraper` JSON-LD fallback will also fail if the JSON-LD is injected by JavaScript rather than server-rendered.
+**Result: 6 sites work with fast httpx; 4 require Playwright headless Chromium.**  
+Standard Playwright (no stealth plugins) successfully bypasses both Cloudflare Managed Challenge and the custom JS proof-of-work on all tested sites.
 
-Verification approach:
-- Fetch a Rozetka and Epicentr product URL with `curl` (or `httpx` in a local script) and inspect the raw HTML
-- Confirm that price, product name, and stock status are present in the static response
-- If absent: evaluate a managed browser API (e.g. Scrapingbee, BrightData) or Playwright in a Lambda Docker container image as an alternative before implementation begins
+**Architecture: try httpx first, escalate to Playwright only when needed.**
 
-If static scraping works for the initial target shops, proceed as designed. If not, the scraper interface (`BaseScraper.scrape()` → `ScrapedProduct`) stays the same — only the fetch mechanism changes.
+Sites known to block httpx are pre-configured in `PLAYWRIGHT_REQUIRED` to skip the fast path. For all other sites, httpx runs first; if it returns a challenge page or no price, Playwright is used automatically.
 
-**Concurrent scraping:**  
-`daily_monitor` scrapes all shops concurrently, not sequentially. A semaphore limits the number of in-flight requests to avoid overwhelming shops or hitting Lambda network limits. The concurrency limit is configurable via Lambda environment variable `SCRAPE_CONCURRENCY` (default: `10`).
+**Price extraction chain** (applied by both httpx and Playwright passes, in order):
+1. CSS selector (site-specific, if configured)
+2. OG meta `product:price:amount`
+3. `[itemprop="price"]` attribute — common on WooCommerce, OpenCart, Bitrix
+4. JSON-LD `"price"` field in `<script type="application/ld+json">`
+5. Analytics datalayer: `"price":"…"` in any `<script>` tag (covers Hafele-style sites)
 
-Sequential baseline (no concurrency): 150 shops × 5s = ~12.5 min — dangerously close to the 15-min Lambda limit.  
-With concurrency 10: same 150 shops → ~1.5 min. The timeout budget is no longer a concern at this scale.
+**Lambda packaging:**
+Since `daily_monitor` now needs Playwright + Chromium (~300MB), it must package as a **Docker image** Lambda. `bot_handler` stays as a zip Lambda — no browser needed.
 
-All scrape results (including exceptions) are collected before any DynamoDB writes or notifications are sent. A failed individual scrape is logged and treated as `availability = UNKNOWN` for that run — it does not abort the batch.
+- `bot_handler`: `PackageType: Zip`, shared Lambda Layer, ~8MB
+- `daily_monitor`: `PackageType: Image`, ECR-hosted, ~400MB, `MemorySize: 1024`
 
-**Retry logic:**  
-All HTTP requests in scrapers use `tenacity` for declarative retry with exponential backoff. Configuration: 3 attempts, backoff 1s → 2s → 4s, retry only on transient errors (connection error, 429, 503). A 403 response is not retried — it indicates bot detection and logging it as a warning is more useful than burning retries.
+**Playwright in Lambda (Docker):**
+```dockerfile
+FROM public.ecr.aws/lambda/python:3.12
+RUN pip install playwright httpx price-parser tenacity aws-lambda-powertools python-ulid pydantic
+RUN playwright install chromium
+RUN playwright install-deps chromium
+COPY . ${LAMBDA_TASK_ROOT}
+CMD ["handler.lambda_handler"]
+```
+Launch arg required in Lambda: `--no-sandbox` (no user namespace in Lambda runtime).
 
-**Key dependencies** (daily_monitor only):
-- `httpx[http2]` — async HTTP client
-- `selectolax` — fast Lexbor-based HTML parser
-- `price-parser` (by Zyte) — normalises price strings to `Price(amount, currency)`
-- `tenacity` — retry logic with exponential backoff
+**Pre-configured Playwright domains** (skip httpx, go straight to browser):
+```python
+PLAYWRIGHT_REQUIRED = {
+    "bt.rozetka.com.ua", "rozetka.com.ua",
+    "kronas.com.ua",
+    "www.foxtrot.com.ua", "foxtrot.com.ua",
+    "mega-mattress.com",
+}
+```
+
+**Concurrent scraping:**
+- httpx sites: `asyncio.gather` with `asyncio.Semaphore(SCRAPE_CONCURRENCY)` — cheap and parallel
+- Playwright sites: share a **single browser instance** per Lambda invocation; one `BrowserContext` per URL isolates cookies and state between sites
+- Sequential baseline: 150 shops × 5s = ~12.5 min; with concurrency 10 → ~1.5 min; well within 5-min timeout
+
+All scrape results (including failures) are collected before any DynamoDB writes or notifications are sent. A failed individual scrape is logged and treated as `availability = UNKNOWN` for that run — it does not abort the batch.
+
+**Retry logic:**
+- httpx path: `tenacity` 3 attempts, backoff 1s → 2s → 4s; 403 not retried (logged as warning)
+- Playwright path: no retry — Playwright handles network retries internally; 60s `goto` timeout
+
+**Key dependencies** (`daily_monitor` only):
+- `playwright` — headless Chromium for JS-protected sites
+- `httpx[http2]` — async static HTML fast path
+- `price-parser` (Zyte) — normalises price strings to `Price(amount, currency)`
+- `tenacity` — exponential backoff on httpx path
+
+Note: `selectolax` removed — CSS selectors applied via Playwright's DOM API; regex covers the httpx extraction chain without a separate parser.
 
 **Scraper module layout** (`daily_monitor/scrapers/`):
 
 ```
 daily_monitor/scrapers/
-  __init__.py     ← ScraperFactory: maps domain → scraper class
-  base.py         ← BaseScraper + ScrapedProduct dataclass + shared fetch logic
-  rozetka.py      ← CSS selectors for rozetka.com.ua
-  epicentrk.py    ← CSS selectors for epicentrk.ua
-  generic.py      ← JSON-LD + price-parser fallback for unknown shops
+  __init__.py           ← ScraperFactory: domain → scraper + two-pass dispatch logic
+  base.py               ← BaseScraper, ScrapedProduct dataclass, extraction chain helpers
+  httpx_scraper.py      ← httpx fast path (challenge detection + full extraction chain)
+  playwright_scraper.py ← Playwright slow path (shared browser, same extraction chain)
+  rozetka.py            ← Rozetka-specific selectors (extends PlaywrightScraper)
+  generic.py            ← two-pass GenericScraper for unknown shops
 ```
 
-**`ScrapedProduct` dataclass** (in `base.py`):
+**`ScrapedProduct` dataclass** (in `base.py` — unchanged):
 ```python
 @dataclass
 class ScrapedProduct:
@@ -387,121 +433,57 @@ class ScrapedProduct:
     availability: AvailabilityStatus
 ```
 
-**`BaseScraper`** (in `base.py`):
-```python
-class BaseScraper:
-    HEADERS = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    }
-
-    async def fetch(self, url: str) -> str:
-        async with httpx.AsyncClient(headers=self.HEADERS, follow_redirects=True, timeout=15) as client:
-            r = await client.get(url)
-            r.raise_for_status()
-            return r.text
-
-    async def scrape(self, url: str) -> ScrapedProduct:
-        raise NotImplementedError
-```
-
 **`ScraperFactory`** (in `__init__.py`):
 ```python
+PLAYWRIGHT_REQUIRED = {
+    "bt.rozetka.com.ua", "rozetka.com.ua",
+    "kronas.com.ua",
+    "www.foxtrot.com.ua", "foxtrot.com.ua",
+    "mega-mattress.com",
+}
+
 REGISTRY: dict[str, type[BaseScraper]] = {
-    "rozetka.com.ua": RozetkaScraper,
-    "epicentrk.ua":   EpicentrkScraper,
+    "bt.rozetka.com.ua": RozetkaScraper,   # Playwright, CSS selectors
+    "rozetka.com.ua":    RozetkaScraper,
 }
 
 def get_scraper(url: str) -> BaseScraper:
     domain = urlparse(url).netloc.removeprefix("www.")
-    return REGISTRY.get(domain, GenericScraper)()
+    cls = REGISTRY.get(domain, GenericScraper)
+    return cls()
 ```
 
-**`RozetkaScraper`** (rozetka.py) — targets Rozetka's stable CSS classes:
+**`RozetkaScraper`** — verified selectors from T2 testing (corrects PLAN.md original):
 ```python
-class RozetkaScraper(BaseScraper):
+class RozetkaScraper(PlaywrightScraper):
     SHOP_NAME = "Rozetka"
-
-    async def scrape(self, url: str) -> ScrapedProduct:
-        html = await self.fetch(url)
-        tree = HTMLParser(html)
-        name_node  = tree.css_first("h1.product__title")
-        price_node = tree.css_first(".product-price__big")
-        stock_node = tree.css_first(".product-status--not-available")
-
-        price = parse_price(price_node.text(strip=True)) if price_node else None
-        availability = (
-            AvailabilityStatus.OUT_OF_STOCK if stock_node
-            else AvailabilityStatus.IN_STOCK if price else AvailabilityStatus.UNKNOWN
-        )
-        return ScrapedProduct(
-            shop_name=self.SHOP_NAME,
-            product_name=name_node.text(strip=True) if name_node else None,
-            price=price,
-            availability=availability,
-        )
+    # NOTE: "h1.product__title" is WRONG — actual H1 class is "d-inline h4", use plain h1
+    NAME_SELECTOR  = "h1"
+    PRICE_SELECTOR = ".product-price__big"
+    STOCK_SELECTOR = "[class*=status]"   # catches "Товар закінчився" (product ended)
 ```
 
-**`EpicentrkScraper`** (epicentrk.py) — same pattern, different selectors:
-```python
-class EpicentrkScraper(BaseScraper):
-    SHOP_NAME = "Epicentr"
-
-    async def scrape(self, url: str) -> ScrapedProduct:
-        html = await self.fetch(url)
-        tree = HTMLParser(html)
-        name_node  = tree.css_first("h1.p-view__heading")
-        price_node = tree.css_first(".p-price__main")
-        stock_text = tree.css_first(".p-view__status")
-
-        price = parse_price(price_node.text(strip=True)) if price_node else None
-        in_stock = stock_text and "в наявності" in stock_text.text(strip=True).lower()
-        availability = (
-            AvailabilityStatus.IN_STOCK if in_stock
-            else AvailabilityStatus.OUT_OF_STOCK if stock_text
-            else AvailabilityStatus.UNKNOWN
-        )
-        return ScrapedProduct(
-            shop_name=self.SHOP_NAME,
-            product_name=name_node.text(strip=True) if name_node else None,
-            price=price,
-            availability=availability,
-        )
-```
-
-**`GenericScraper`** (generic.py) — JSON-LD first, price-parser fallback:
+**`GenericScraper`** — two-pass with full extraction chain:
 ```python
 class GenericScraper(BaseScraper):
     async def scrape(self, url: str) -> ScrapedProduct:
-        html = await self.fetch(url)
-        # 1. Try JSON-LD (schema.org Product/Offer)
-        product = extract_json_ld(html, url)
-        if product:
-            return product
-        # 2. Fallback: price-parser on full page text, <title> as name
-        return extract_price_parser_fallback(html, url)
+        # Pass 1: httpx (fast, ~2s) — skipped for PLAYWRIGHT_REQUIRED domains
+        result = await self._try_httpx(url)
+        if result:
+            return result
+        # Pass 2: Playwright fallback (~15-30s)
+        return await self._try_playwright(url)
 ```
 
 **Availability mapping** from schema.org (used by `GenericScraper`):
 ```python
 SCHEMA_AVAILABILITY = {
-    "https://schema.org/InStock":       AvailabilityStatus.IN_STOCK,
-    "https://schema.org/OutOfStock":    AvailabilityStatus.OUT_OF_STOCK,
-    "https://schema.org/PreOrder":      AvailabilityStatus.IN_STOCK,
-    "https://schema.org/Discontinued":  AvailabilityStatus.OUT_OF_STOCK,
+    "https://schema.org/InStock":      AvailabilityStatus.IN_STOCK,
+    "https://schema.org/OutOfStock":   AvailabilityStatus.OUT_OF_STOCK,
+    "https://schema.org/PreOrder":     AvailabilityStatus.IN_STOCK,
+    "https://schema.org/Discontinued": AvailabilityStatus.OUT_OF_STOCK,
 }
 ```
-
-**Anti-blocking notes:**
-- Realistic `User-Agent` and `Accept-Language` headers on every request (Ukrainian locale for UA shops)
-- `httpx` retries with exponential backoff (2 attempts, 1s → 2s)
-- If a shop returns 403/429: log warning, set `availability = UNKNOWN`, skip price comparison for that run
-
-**Lambda packaging — zip (both functions):**
-`httpx + selectolax + price-parser` total ~8MB. Both `bot_handler` and `daily_monitor` package as standard zip Lambdas sharing a common Lambda Layer.
-
-SAM `template.yaml` uses `PackageType: Zip` for both functions. No ECR or container image needed.
 
 ### 5. user_phone vs telegram_user_id Inconsistency
 The spec lists `user_phone` as a field on `Item` but the authorization model uses `telegram_user_id`.
@@ -621,9 +603,9 @@ price-monitoring-bot-v1/
 ├── pytest.ini                      ← asyncio_mode = "auto", testpaths
 │
 ├── layers/
-│   └── common/                     ← Lambda Layer: shared libs
-│       └── requirements.txt        ← httpx, selectolax, price-parser, pydantic,
-│                                      aws-lambda-powertools, tenacity, python-ulid
+│   └── common/                     ← Lambda Layer: shared libs for bot_handler
+│       └── requirements.txt        ← httpx, pydantic, aws-lambda-powertools,
+│                                      tenacity, python-ulid
 │
 ├── src/
 │   ├── bot_handler/                ← Lambda zip: webhook receiver + FSM
@@ -632,22 +614,29 @@ price-monitoring-bot-v1/
 │   │   ├── conversations/          ← FSM steps (create, add_shop, rename, delete)
 │   │   └── requirements.txt
 │   │
-│   ├── daily_monitor/              ← Lambda zip: concurrent scrape loop
+│   ├── daily_monitor/              ← Lambda Docker image: two-pass scrape loop
+│   │   ├── Dockerfile              ← python:3.12 + playwright install chromium
 │   │   ├── handler.py              ← loads all items/shops, runs concurrent scrape, notifies
 │   │   ├── notifier.py             ← Telegram message templates
-│   │   ├── requirements.txt
+│   │   ├── requirements.txt        ← playwright, httpx, price-parser, tenacity, etc.
 │   │   └── scrapers/
-│   │       ├── __init__.py         ← ScraperFactory (domain → scraper class)
-│   │       ├── base.py             ← BaseScraper, ScrapedProduct dataclass, shared fetch + tenacity retry
-│   │       ├── rozetka.py          ← CSS selectors for rozetka.com.ua
-│   │       ├── epicentrk.py        ← CSS selectors for epicentrk.ua
-│   │       └── generic.py          ← JSON-LD + price-parser fallback for unknown shops
+│   │       ├── __init__.py         ← ScraperFactory (domain → scraper + two-pass dispatch)
+│   │       ├── base.py             ← BaseScraper, ScrapedProduct, extraction chain helpers
+│   │       ├── httpx_scraper.py    ← httpx fast path (challenge detect + extraction chain)
+│   │       ├── playwright_scraper.py ← Playwright slow path (shared browser instance)
+│   │       ├── rozetka.py          ← RozetkaScraper: h1, .product-price__big, [class*=status]
+│   │       └── generic.py          ← GenericScraper: two-pass, full extraction chain
 │   │
 │   └── shared/                     ← shared code (imported by all Lambdas via Layer)
 │       ├── db.py                   ← DynamoDB client + table wrappers (Decimal-safe serialisation)
 │       ├── models.py               ← Pydantic models (Item, Shop, ConversationState); Price uses Decimal
 │       ├── config.py               ← Settings from env vars (BOT_TOKEN, SCRAPE_CONCURRENCY, etc.)
 │       └── telegram_client.py      ← Thin wrapper for Telegram Bot API calls
+│
+├── local/
+│   └── scripts/
+│       ├── verify_scraping.py      ← T1: httpx probe (completed — identified blocked sites)
+│       └── scrape_playwright.py    ← T2: two-pass PoC (completed — 10/10 sites verified)
 │
 └── tests/
     ├── fixtures/                   ← saved HTML snapshots for scraper unit tests
@@ -670,7 +659,7 @@ price-monitoring-bot-v1/
 | # | Decision | Resolution |
 |---|---|---|
 | 1 | User identity & sharing | `user_phone` removed from `Item`; new `users` table stores `username` for future @username-based sharing; populated on every bot interaction |
-| 2 | Scraper architecture | `httpx + selectolax + price-parser`; per-shop scrapers (`rozetka.py`, `epicentrk.py`) + `generic.py` fallback (JSON-LD → price-parser); both Lambdas packaged as zip (no ECR/container needed); static scraping viability must be verified before implementation |
+| 2 | Scraper architecture | Two-pass hybrid: httpx fast path → Playwright fallback. 6/10 tested sites work with httpx (JSON-LD, itemprop, datalayer extraction); 4 require Playwright (Rozetka/Kronas: Cloudflare, Mega Mattress: JS PoW, Foxtrot: JS-rendered price). `daily_monitor` packages as Docker image (Playwright + Chromium, ~400MB); `bot_handler` stays zip. `selectolax` removed — extraction chain uses regex for httpx path and Playwright DOM API for browser path. |
 | 3 | URL allowlist | Open (any URL accepted); block RFC-1918 + link-local IPs before request as SSRF mitigation |
 | 4 | IaC tool | AWS SAM |
 | 5 | DynamoDB design | Multi-table (4 tables: `users`, `items`, `shops`, `conversation_state`) |
@@ -697,7 +686,7 @@ price-monitoring-bot-v1/
 | B4 | Add closed domain allowlist for user-submitted URLs (reject non-shop domains) | V1 uses open URLs with IP range blocking as a lightweight SSRF mitigation |
 | B5 | Implement `/share @username` command to copy a monitoring to another user | `users` table and GSI already in place in V1; just needs the bot command and copy logic |
 | B6 | Price history table | Track all price changes over time per shop. Schema: `price_history` table, PK=`shop_id`, SK=`recorded_at` (ISO-8601), attributes: `amount` (Decimal string), `currency`. Written by `daily_monitor` on every detected price change (zero extra scraping cost). Enables future `/history` command to show price trend. Deferred because V1 focuses on change detection and notification; history is a read-only reporting feature with no impact on core logic. |
-| B7 | Playwright / managed browser fallback for JS-rendered shops | If static scraping proves insufficient for target shops (verified in Design Issue #4), evaluate Scrapingbee or Playwright-in-Docker as a drop-in replacement for `BaseScraper.fetch()`. The `ScrapedProduct` interface stays unchanged. |
+| ~~B7~~ | ~~Playwright / managed browser fallback for JS-rendered shops~~ | **Promoted to V1** — T1/T2 testing confirmed 4/10 sites block httpx. Playwright in Docker is now the production scraping approach for those sites (see Design Issue #4). |
 
 ---
 
@@ -705,7 +694,7 @@ price-monitoring-bot-v1/
 
 Once implementation begins, each phase is verified by:
 
-1. **Static scraping viability check** (before any code): manually fetch Rozetka and Epicentr product URLs with `curl` and confirm price, name, and stock status are present in raw HTML. Unblock or redirect scraper approach before writing scraper code.
+1. **Static scraping viability check** ✅ DONE — `local/scripts/verify_scraping.py` (httpx) and `local/scripts/scrape_playwright.py` (two-pass) tested 10 sites. Result: 6 work with httpx, 4 need Playwright. Scraper approach confirmed and documented in Design Issue #4.
 2. **Unit tests**: `pytest tests/unit/` — scrapers against HTML fixtures, price diff logic (Decimal edge cases), FSM transitions, notification templates. Run with `moto` for DynamoDB and `httpx` MockTransport for HTTP — no real AWS or network required.
 3. **Local bot invoke**: `sam local invoke BotHandler -e events/telegram_message.json`
 4. **Local monitor invoke**: `sam local invoke DailyMonitor -e events/eventbridge_event.json`
