@@ -38,6 +38,12 @@ router = Router()
 
 _URL_RE = re.compile(r"https?://\S+", re.I)
 
+_AVAILABILITY_LABELS = {
+    "IN_STOCK": "In Stock",
+    "OUT_OF_STOCK": "Out of Stock",
+    "UNKNOWN": "Unknown",
+}
+
 
 def _domain(url: str) -> str:
     return (urlparse(url).hostname or "").removeprefix("www.")
@@ -141,7 +147,7 @@ async def _handle_url_in_idle(message: Message, user_id: str, url: str) -> None:
     price_str = (
         f"{shop_data['price_amount']} {shop_data['price_currency']}"
         if shop_data["price_amount"]
-        else "Price not found"
+        else "Price not available"
     )
 
     if matching:
@@ -163,7 +169,7 @@ async def _handle_url_in_idle(message: Message, user_id: str, url: str) -> None:
         info_lines = [
             f"🏪 <b>{_esc(shop_data['shop_name'])}</b>",
             f"  💰 {_esc(price_str)}",
-            f"  📦 {shop_data['availability']}",
+            f"  📦 {_AVAILABILITY_LABELS.get(shop_data['availability'], shop_data['availability'])}",
             "",
             "Where would you like to track this product?",
         ]
@@ -185,7 +191,7 @@ async def _handle_url_in_idle(message: Message, user_id: str, url: str) -> None:
             "",
             f"🏪 <b>{_esc(shop_data['shop_name'])}</b>",
             f"  💰 {_esc(price_str)}",
-            f"  📦 {shop_data['availability']}",
+            f"  📦 {_AVAILABILITY_LABELS.get(shop_data['availability'], shop_data['availability'])}",
             "",
             "Start monitoring?",
         ]
@@ -213,14 +219,15 @@ async def handle_existing_item_action(callback: CallbackQuery) -> None:
         price_str = (
             f"{scraped.get('price_amount')} {scraped.get('price_currency')}"
             if scraped.get("price_amount")
-            else "Price not found"
+            else "Price not available"
         )
+        avail = scraped.get("availability", "UNKNOWN")
         lines = [
             f"<b>New monitoring: {_esc(item_name)}</b>",
             "",
             f"🏪 <b>{_esc(scraped.get('shop_name', ''))}</b>",
             f"  💰 {_esc(price_str)}",
-            f"  📦 {scraped.get('availability', 'UNKNOWN')}",
+            f"  📦 {_AVAILABILITY_LABELS.get(avail, avail)}",
             "",
             "Start monitoring?",
         ]
@@ -299,11 +306,11 @@ async def _handle_shop_urls(
         price_str = (
             f"{s['price_amount']} {s['price_currency']}"
             if s["price_amount"]
-            else "Price not found"
+            else "Price not available"
         )
         lines.append(f"🏪 <b>{_esc(s['shop_name'])}</b>")
         lines.append(f"  💰 {_esc(price_str)}")
-        lines.append(f"  📦 {s['availability']}")
+        lines.append(f"  📦 {_AVAILABILITY_LABELS.get(s['availability'], s['availability'])}")
         lines.append("")
     lines.append("Start monitoring?")
 
@@ -362,8 +369,9 @@ async def handle_confirm_callback(callback: CallbackQuery) -> None:
     delete_state(user_id)
 
     shop_count = len(shops_data)
+    shop_word = "shop" if shop_count == 1 else "shops"
     await callback.message.edit_text(
-        f"✅ Now monitoring <b>{_esc(item_name)}</b> across {shop_count} shop(s)!",
+        f"✅ Now monitoring <b>{_esc(item_name)}</b> across {shop_count} {shop_word}!",
         parse_mode="HTML",
     )
     await callback.answer()

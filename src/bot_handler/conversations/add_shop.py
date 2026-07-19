@@ -33,6 +33,12 @@ router = Router()
 
 _URL_RE = re.compile(r"https?://\S+", re.I)
 
+_AVAILABILITY_LABELS = {
+    "IN_STOCK": "In Stock",
+    "OUT_OF_STOCK": "Out of Stock",
+    "UNKNOWN": "Unknown",
+}
+
 
 def _domain(url: str) -> str:
     return (urlparse(url).hostname or "").removeprefix("www.")
@@ -106,12 +112,13 @@ async def handle_add_shop_url(message: Message) -> None:
     price_str = (
         f"{shop_data['price_amount']} {shop_data['price_currency']}"
         if shop_data["price_amount"]
-        else "Price not found"
+        else "Price not available"
     )
+    avail = shop_data["availability"]
     lines = [
         f"🏪 <b>{_esc(shop_data['shop_name'])}</b>",
         f"  💰 {_esc(price_str)}",
-        f"  📦 {shop_data['availability']}",
+        f"  📦 {_AVAILABILITY_LABELS.get(avail, avail)}",
         "",
         "Add this shop to your monitoring?",
     ]

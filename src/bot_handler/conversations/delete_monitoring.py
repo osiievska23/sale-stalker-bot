@@ -63,7 +63,7 @@ async def handle_delete_monitoring_confirm(callback: CallbackQuery) -> None:
 
     if callback.data == "CDM:no":
         delete_state(user_id)
-        await callback.message.edit_text("Deletion cancelled.")
+        await callback.message.edit_text("Monitoring deletion cancelled.")
         await callback.answer()
         return
 

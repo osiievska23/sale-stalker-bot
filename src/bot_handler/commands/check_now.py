@@ -57,8 +57,9 @@ async def handle_check_now(callback: CallbackQuery) -> None:
         cooldown = timedelta(minutes=settings.MANUAL_CHECK_COOLDOWN_MINUTES)
         if elapsed < cooldown:
             remaining_mins = int((cooldown - elapsed).total_seconds() / 60) + 1
+            minute_word = "minute" if remaining_mins == 1 else "minutes"
             await callback.answer(
-                f"Please wait {remaining_mins} more minute(s) before checking this item again.",
+                f"Please wait {remaining_mins} more {minute_word} before checking this item again.",
                 show_alert=True,
             )
             return

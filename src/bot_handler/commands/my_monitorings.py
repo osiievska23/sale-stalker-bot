@@ -20,6 +20,12 @@ _AVAILABILITY_EMOJI = {
     AvailabilityStatus.UNKNOWN: "❓",
 }
 
+_AVAILABILITY_LABELS = {
+    AvailabilityStatus.IN_STOCK: "In Stock",
+    AvailabilityStatus.OUT_OF_STOCK: "Out of Stock",
+    AvailabilityStatus.UNKNOWN: "Unknown",
+}
+
 
 def _esc(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -81,7 +87,7 @@ async def handle_view_item(callback: CallbackQuery) -> None:
         updated = m.updated_at.strftime("%Y-%m-%d %H:%M") if m.updated_at else "—"
         lines.append(f'🏪 <b><a href="{m.product_url}">{_esc(m.shop_name)}</a></b>')
         lines.append(f"  💰 {_esc(price_str)}")
-        lines.append(f"  {emoji} {m.availability_status.value}")
+        lines.append(f"  {emoji} {_AVAILABILITY_LABELS.get(m.availability_status, m.availability_status.value)}")
         lines.append(f"  🕐 {updated}")
         lines.append("")
 
