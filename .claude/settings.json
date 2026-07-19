@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 -m py_compile local/scripts/verify_scraping.py)",
+      "Bash(pip3 --version)",
+      "Bash(python3 -m pip --version)",
+      "Read(//snap/bin/**)",
+      "Bash(snap list *)"
+    ]
+  }
+}
