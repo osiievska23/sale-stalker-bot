@@ -1,0 +1,175 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Telegram Price Monitoring Bot
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Environment:
+      Variables:
+        DYNAMODB_TABLE_PREFIX: !Ref AWS::StackName
+
+Parameters:
+  BotToken:
+    Type: String
+    NoEcho: true
+  WebhookSecretToken:
+    Type: String
+    NoEcho: true
+
+Resources:
+  # ── DynamoDB Tables ──────────────────────────────────────────────────────────
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-users"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: telegram_user_id
+          AttributeType: S
+        - AttributeName: username
+          AttributeType: S
+      KeySchema:
+        - AttributeName: telegram_user_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: GSI-username
+          KeySchema:
+            - AttributeName: username
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  ItemsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-items"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: telegram_user_id
+          AttributeType: S
+        - AttributeName: item_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: telegram_user_id
+          KeyType: HASH
+        - AttributeName: item_id
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1-item_id
+          KeySchema:
+            - AttributeName: item_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  ShopsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-shops"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: item_id
+          AttributeType: S
+        - AttributeName: shop_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: item_id
+          KeyType: HASH
+        - AttributeName: shop_id
+          KeyType: RANGE
+
+  ConversationStateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-conversation_state"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: telegram_user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: telegram_user_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ── Lambda Layer ─────────────────────────────────────────────────────────────
+
+  CommonLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub "${AWS::StackName}-common"
+      ContentUri: layers/common/
+      CompatibleRuntimes:
+        - python3.12
+
+  # ── BotHandler Lambda ────────────────────────────────────────────────────────
+
+  BotHandler:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/bot_handler/
+      Handler: handler.lambda_handler
+      Timeout: 30
+      MemorySize: 256
+      Layers:
+        - !Ref CommonLayer
+      Environment:
+        Variables:
+          BOT_TOKEN: !Ref BotToken
+          WEBHOOK_SECRET_TOKEN: !Ref WebhookSecretToken
+          DAILY_MONITOR_FUNCTION_NAME: !Ref DailyMonitor
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ItemsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShopsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConversationStateTable
+        - Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt DailyMonitor.Arn
+      Events:
+        TelegramWebhook:
+          Type: HttpApi
+          Properties:
+            Path: /webhook
+            Method: POST
+
+  # ── DailyMonitor Lambda ──────────────────────────────────────────────────────
+
+  DailyMonitor:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      Timeout: 300
+      MemorySize: 1024
+      Environment:
+        Variables:
+          BOT_TOKEN: !Ref BotToken
+          SCRAPE_CONCURRENCY: "10"
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ItemsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShopsTable
+      Events:
+        DailySchedule:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 5 * * ? *)
+    Metadata:
+      DockerfilePath: src/daily_monitor/Dockerfile
+      DockerContext: .
+
+Outputs:
+  WebhookUrl:
+    Description: Telegram webhook URL
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhook"

@@ -1,0 +1,10 @@
+# Top-level dev dependencies (not deployed to Lambda)
+pytest
+pytest-asyncio
+moto[dynamodb]
+httpx
+aiogram>=3.0
+pydantic>=2.0
+pydantic-settings
+python-ulid
+boto3

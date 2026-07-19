@@ -69,17 +69,20 @@ async def handle_check(message: Message) -> None:
     if price_via:
         price_line += f" (via {price_via})"
 
+    def e(text: str) -> str:
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
     lines = [
-        f"*{name}*",
-        f"🏪 Shop: {hostname}",
-        f"💰 Price: {price_line}",
-        f"🔍 Method: {method}",
-        f"🔗 [View product]({url})",
+        f"<b>{e(name)}</b>",
+        f"🏪 Shop: {e(hostname)}",
+        f"💰 Price: {e(price_line)}",
+        f"🔍 Method: {e(method)}",
+        f'🔗 <a href="{e(url)}">View product</a>',
     ]
     if note:
-        lines.append(f"⚠️ Note: {note}")
+        lines.append(f"⚠️ Note: {e(note)}")
 
-    await sent.edit_text("\n".join(lines), parse_mode="Markdown")
+    await sent.edit_text("\n".join(lines), parse_mode="HTML")
 
 
 async def main() -> None:

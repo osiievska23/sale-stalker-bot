@@ -1,0 +1,9 @@
+httpx[http2]
+playwright
+price-parser
+tenacity
+aws-lambda-powertools
+python-ulid
+pydantic>=2.0
+pydantic-settings
+boto3

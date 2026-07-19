@@ -89,6 +89,16 @@ def test_laterem():
     assert _price(result) == 55512.0
 
 
+def test_oboi():
+    result = _run(scrape(_targets["Oboi"]))
+    assert _price(result) == 496.0
+
+
+def test_foxtrot_samsung():
+    result = _run(scrape(_targets["Foxtrot Samsung"]))
+    assert _price(result) == 22999.0
+
+
 # ── Extra URLs ─────────────────────────────────────────────────────────────────
 
 def test_epicentrk_chandelier_discount():

@@ -80,81 +80,32 @@ DYNAMODB_ENDPOINT=http://localhost:8000 python local/scripts/create_tables.py
 
 ## Phase 1 — Scrapers
 
-### T6: BaseScraper + ScrapedProduct + SSRF Protection
-**Goal:** Foundation for all scrapers. Shared fetch logic with retry, the result type, and security guard.
+### T6: Scraper Foundation + GenericScraper + TMP Bot Command ✅
+**Goal:** Production scraper that handles all verified sites using the two-pass approach confirmed by T1/T2 research.
+
+**Note:** T7–T13 (separate RozetkaScraper, EpicentrkScraper, per-site HTML fixtures) were replaced by this single task. The two-pass PoC (`local/scripts/scrape_playwright.py`) proved all 10 sites can be handled generically — Rozetka/Kronas/Foxtrot/Mega-Mattress via `PLAYWRIGHT_REQUIRED` + CSS selector map; all others via httpx extraction chain. Separate per-site classes would have been premature abstraction.
 
 **Deliverables:**
-- `src/daily_monitor/scrapers/base.py`:
-  - `ScrapedProduct` dataclass: `shop_name`, `product_name`, `price: Price | None`, `availability: AvailabilityStatus`
-  - `is_safe_url(url: str) -> bool` — rejects non-http(s), RFC-1918, loopback, link-local (see PLAN.md Security §2)
-  - `BaseScraper` — `async fetch(url) -> str` with `tenacity` retry (3 attempts, 1s→2s→4s backoff, retry on 429/503/connection error; log warning on 403, do not retry)
+- `src/daily_monitor/scrapers/base.py`: `ScrapedProduct` dataclass, `is_safe_url()`, `HTTPX_HEADERS`, full extraction chain helpers (`extract_price_static`, `extract_name_static`, `extract_availability_static`, `is_challenge_page`, `parse_price`)
+- `src/daily_monitor/scrapers/generic.py`: `GenericScraper` — two-pass (httpx → Playwright); `PLAYWRIGHT_REQUIRED` domain set; `SITE_SELECTORS` dict for CSS overrides (currently Rozetka); shared browser instance per Lambda invocation; tenacity retry on httpx pass
+- `src/daily_monitor/scrapers/__init__.py`: `get_scraper(url) -> GenericScraper`
+- `local/runner.py`: TMP `/scrape <url>` command (removed once real create-monitoring flow is built in T26)
 
-**How to test:** `python -c "from daily_monitor.scrapers.base import is_safe_url; print(is_safe_url('http://192.168.1.1'))"` → `False`
+**How to test:**
+```bash
+PYTHONPATH=src python local/runner.py
+# Send /scrape <url> in Telegram for any of the 10 verified sites
+```
 
----
-
-### T7: Tests — BaseScraper + SSRF
+### T7: Tests — SSRF + Scraper Unit Tests
 **Deliverables:**
 - `tests/unit/scrapers/test_base.py`:
-  - `is_safe_url`: private IP, loopback (127.0.0.1), link-local (169.254.x.x), non-http scheme, valid public URL
-  - `BaseScraper.fetch`: 200 success (MockTransport), 403 logs warning + raises, 429 triggers retry, connection error triggers retry, exhausted retries raises
-
----
-
-### T8: RozetkaScraper + TMP Bot Command
-**Goal:** First working scraper + first interactive test via local bot.
-
-**Deliverables:**
-- `src/daily_monitor/scrapers/rozetka.py`: `RozetkaScraper(BaseScraper)` — CSS selectors for price, name, stock status (update selectors based on T1 findings)
-- `src/daily_monitor/scrapers/__init__.py`: `ScraperFactory` with Rozetka entry + `get_scraper(url) -> BaseScraper`
-- `local/runner.py` updated: TMP command `/scrape <url>` — calls `is_safe_url`, calls `get_scraper(url).scrape(url)`, returns formatted price + availability to user
-
-**How to test:** Start local bot (`python local/runner.py`). Send `/scrape https://rozetka.com.ua/<product>`. Bot replies with price and availability.
-
----
-
-### T9: HTML Fixtures + Tests — RozetkaScraper
-**Deliverables:**
-- `tests/fixtures/rozetka_in_stock.html` — real captured HTML of an in-stock Rozetka product page
-- `tests/fixtures/rozetka_out_of_stock.html` — out-of-stock variant
-- `tests/fixtures/rozetka_missing_price.html` — page where price node absent
-- `tests/unit/scrapers/test_rozetka.py`: test all three fixtures via `httpx.MockTransport`; assert correct `ScrapedProduct` fields (including `Decimal` amount type)
-
----
-
-### T10: EpicentrkScraper
-**Deliverables:**
-- `src/daily_monitor/scrapers/epicentrk.py`: `EpicentrkScraper(BaseScraper)` — CSS selectors for Epicentr (update from T1 findings)
-- `src/daily_monitor/scrapers/__init__.py`: add Epicentr entry to `REGISTRY`
-
-**How to test:** Local bot `/scrape https://epicentrk.ua/<product>` → price and availability.
-
----
-
-### T11: HTML Fixtures + Tests — EpicentrkScraper
-**Deliverables:**
-- `tests/fixtures/epicentrk_in_stock.html`, `tests/fixtures/epicentrk_out_of_stock.html`
-- `tests/unit/scrapers/test_epicentrk.py`: same pattern as T9
-
----
-
-### T12: GenericScraper (JSON-LD + price-parser fallback)
-**Deliverables:**
-- `src/daily_monitor/scrapers/generic.py`: `GenericScraper(BaseScraper)`
-  - Stage 1: extract `<script type="application/ld+json">` with `schema.org/Product` — parse name, price, availability using the `SCHEMA_AVAILABILITY` map from PLAN.md
-  - Stage 2 (fallback): `price-parser` on full page text, `<title>` as product name
-- `src/daily_monitor/scrapers/__init__.py`: `GenericScraper` as default fallback in `get_scraper()`
-
-**How to test:** Local bot `/scrape <any_shop_with_json_ld>` → returns price via JSON-LD path.
-
----
-
-### T13: HTML Fixtures + Tests — GenericScraper
-**Deliverables:**
-- `tests/fixtures/generic_json_ld.html` — page with valid schema.org Product JSON-LD
-- `tests/fixtures/generic_price_parser.html` — page with no JSON-LD, only readable price text
-- `tests/fixtures/generic_no_price.html` — page where neither path extracts a price
-- `tests/unit/scrapers/test_generic.py`: test JSON-LD path, price-parser fallback, no-price case (`price=None`, `availability=UNKNOWN`)
+  - `is_safe_url`: private IP, loopback, link-local, non-http scheme, valid public URL
+  - `extract_price_static`: OG meta, itemprop, JSON-LD, datalayer, strikethrough-price exclusion (Epicentrk regression case)
+- `tests/unit/scrapers/test_generic.py` (httpx `MockTransport`):
+  - httpx success path → correct `ScrapedProduct`
+  - challenge page detected → falls through to Playwright (mock)
+  - `PLAYWRIGHT_REQUIRED` domain → skips httpx entirely
 
 ---
 
@@ -539,14 +490,9 @@ Both return expected responses. `make test` runs full test suite green.
 | T3 | Shared models + config | Code | Python import |
 | T4 | Tests — models + config | Tests | `pytest tests/unit/test_models.py` |
 | T5 | Local dev infrastructure | Infra | Docker + create_tables.py |
-| T6 | BaseScraper + SSRF | Code | Python import |
-| T7 | Tests — BaseScraper + SSRF | Tests | `pytest tests/unit/scrapers/test_base.py` |
-| T8 | RozetkaScraper + TMP `/scrape` command | Code | Local bot |
-| T9 | Tests — RozetkaScraper | Tests | `pytest tests/unit/scrapers/test_rozetka.py` |
-| T10 | EpicentrkScraper | Code | Local bot |
-| T11 | Tests — EpicentrkScraper | Tests | `pytest tests/unit/scrapers/test_epicentrk.py` |
-| T12 | GenericScraper | Code | Local bot |
-| T13 | Tests — GenericScraper | Tests | `pytest tests/unit/scrapers/test_generic.py` |
+| T6 | GenericScraper + SSRF + TMP `/scrape` command ✅ | Code | Local bot |
+| T7 | Tests — SSRF + scraper unit tests | Tests | `pytest tests/unit/scrapers/` |
+| ~~T8–T13~~ | ~~Per-site scrapers + fixtures~~ | ~~superseded~~ | replaced by T6 |
 | T14 | DynamoDB client + User repo | Code | Python REPL + local DB |
 | T15 | Tests — User repo | Tests | `pytest tests/unit/test_db_users.py` |
 | T16 | Item repo | Code | Python REPL |
@@ -580,4 +526,4 @@ Both return expected responses. `make test` runs full test suite green.
 | T44 | Lambda webhook handler + secret validation | Code | `sam local invoke` |
 | T45 | SAM template + Lambda packaging | Infra | `sam build && sam local invoke` |
 
-**Total: 45 tasks** (23 implementation, 21 tests, 1 infra setup)
+**Total: 38 tasks** (T8–T13 replaced by T6; 7 tasks removed)

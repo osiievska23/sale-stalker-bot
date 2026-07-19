@@ -111,6 +111,22 @@ TEST_URLS = [
         "name_selector": "h1",
         "stock_selector": None,
     },
+    {
+        "label": "Oboi",
+        "url": "https://oboi.com.ua/ua-tovar-42578/",
+        "price_selector": None,
+        "price_meta": "product:price:amount",
+        "name_selector": "h1",
+        "stock_selector": None,
+    },
+    {
+        "label": "Foxtrot Samsung",
+        "url": "https://www.foxtrot.com.ua/uk/shop/stiralniye-mashiniy-samsung-ww80fg5l32aele.html",
+        "price_selector": None,
+        "price_meta": "product:price:amount",
+        "name_selector": "h1",
+        "stock_selector": None,
+    },
 ]
 
 HTTPX_HEADERS = {
