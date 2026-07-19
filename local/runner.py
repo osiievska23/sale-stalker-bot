@@ -7,9 +7,7 @@ Usage:
     PYTHONPATH=src python local/runner.py
 """
 import asyncio
-import ipaddress
 import os
-import socket
 import sys
 from urllib.parse import urlparse
 
@@ -19,17 +17,18 @@ load_dotenv("local/.env.local")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from aiogram import Bot, Dispatcher, Router
+from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import Message
 
+from bot_handler.handler import dp
 from daily_monitor.scrapers import get_scraper
 from daily_monitor.scrapers.base import is_safe_url
 
-router = Router()
+_scrape_router = Router()
 
 
-@router.message(Command("scrape"))
+@_scrape_router.message(Command("scrape"))
 async def handle_scrape(message: Message) -> None:
     """TMP command: /scrape <url> — will be removed when real create-monitoring flow is built (T26)."""
     args = (message.text or "").split(maxsplit=1)
@@ -67,16 +66,16 @@ async def handle_scrape(message: Message) -> None:
         await sent.edit_text(f"❌ Error: {exc}")
 
 
+dp.include_router(_scrape_router)
+
+
 async def main() -> None:
     token = os.environ.get("BOT_TOKEN")
     if not token:
         raise RuntimeError("BOT_TOKEN is not set. Copy local/.env.local.example to local/.env.local and fill it in.")
 
     bot = Bot(token=token)
-    dp = Dispatcher()
-    dp.include_router(router)
-
-    print("Bot is running. Send /scrape <url> in Telegram.")
+    print("Bot is running. Send /start, /cancel, or /scrape <url> in Telegram.")
     await dp.start_polling(bot)
 
 
