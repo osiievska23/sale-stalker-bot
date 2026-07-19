@@ -181,9 +181,11 @@ def _static_price(html: str, target: dict) -> tuple[str, str] | tuple[None, None
     if m:
         return _clean_price(m.group(1)), "og-meta"
 
-    # 3. itemprop="price"
-    m = re.search(r"itemprop=[\"']price[\"'][^>]+content=[\"']([^\"']+)", html, re.I) or \
-        re.search(r"content=[\"']([^\"']+)[\"'][^>]*itemprop=[\"']price[\"']", html, re.I)
+    # 3. itemprop="price" -- strip <s>...</s> blocks first so crossed-out
+    #    "StrikethroughPrice" markup (e.g. Epicentrk old price) is not picked up.
+    html_no_s = re.sub(r"<s\b[^>]*>.*?</s>", "", html, flags=re.S | re.I)
+    m = re.search(r"itemprop=[\"']price[\"'][^>]+content=[\"']([^\"']+)", html_no_s, re.I) or \
+        re.search(r"content=[\"']([^\"']+)[\"'][^>]*itemprop=[\"']price[\"']", html_no_s, re.I)
     if m:
         return _clean_price(m.group(1)), "itemprop"
 
@@ -240,13 +242,19 @@ async def _try_meta_price(page: Page, property_name: str | None) -> str | None:
 
 
 async def _try_itemprop_price(page: Page) -> str | None:
+    # Skip elements inside <s> (StrikethroughPrice) — take the first non-crossed-out price.
     try:
-        el = await page.query_selector("[itemprop='price']")
-        if el:
-            content = await el.get_attribute("content")
-            if content:
-                return _clean_price(content)
-            return _clean_price((await el.inner_text()).strip() or None)
+        result = await page.evaluate("""
+            () => {
+                for (const el of document.querySelectorAll("[itemprop='price']")) {
+                    if (!el.closest('s')) {
+                        return el.getAttribute('content') || el.innerText.trim() || null;
+                    }
+                }
+                return null;
+            }
+        """)
+        return _clean_price(result) if result else None
     except Exception:
         pass
     return None
