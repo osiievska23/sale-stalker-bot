@@ -7,7 +7,9 @@ from aiogram.types import Message
 from bot_handler.commands.my_monitorings import router as my_monitorings_router
 from bot_handler.conversations.add_shop import router as add_shop_router
 from bot_handler.conversations.create_monitoring import router as create_monitoring_router
+from bot_handler.conversations.delete_monitoring import router as delete_monitoring_router
 from bot_handler.conversations.delete_shop import router as delete_shop_router
+from bot_handler.conversations.rename_item import router as rename_item_router
 from bot_handler.middleware import UserUpsertMiddleware
 from shared.db import delete_state
 
@@ -17,6 +19,8 @@ dp.update.outer_middleware(UserUpsertMiddleware())
 dp.include_router(router)
 dp.include_router(add_shop_router)
 dp.include_router(delete_shop_router)
+dp.include_router(rename_item_router)
+dp.include_router(delete_monitoring_router)
 dp.include_router(create_monitoring_router)
 dp.include_router(my_monitorings_router)
 
