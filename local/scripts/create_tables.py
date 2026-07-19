@@ -101,6 +101,18 @@ TABLES = [
         ],
         "BillingMode": "PAY_PER_REQUEST",
     },
+    {
+        "TableName": f"{PREFIX}-price_history",
+        "AttributeDefinitions": [
+            {"AttributeName": "item_id", "AttributeType": "S"},
+            {"AttributeName": "checked_at_shop_id", "AttributeType": "S"},
+        ],
+        "KeySchema": [
+            {"AttributeName": "item_id", "KeyType": "HASH"},
+            {"AttributeName": "checked_at_shop_id", "KeyType": "RANGE"},
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+    },
 ]
 
 TTL_TABLES = {f"{PREFIX}-conversation_state": "ttl"}

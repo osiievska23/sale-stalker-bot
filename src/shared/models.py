@@ -76,6 +76,17 @@ class Monitoring(BaseModel):
     updated_by: str | None = None
 
 
+class PriceHistoryEntry(BaseModel):
+    item_id: str
+    checked_at_shop_id: str          # "{ISO_timestamp}#{shop_id}"
+    shop_id: str
+    shop_name: str
+    change_type: str                 # "PRICE_DOWN", "PRICE_UP", "OUT_OF_STOCK", "BACK_IN_STOCK"
+    old_price: Price | None = None
+    new_price: Price | None = None
+    availability_status: AvailabilityStatus = AvailabilityStatus.UNKNOWN
+
+
 class ConversationState(BaseModel):
     telegram_user_id: str
     step: ConversationStep = ConversationStep.IDLE

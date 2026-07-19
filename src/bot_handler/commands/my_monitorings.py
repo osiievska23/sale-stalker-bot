@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import (
@@ -9,7 +11,7 @@ from aiogram.types import (
     Message,
 )
 
-from shared.db import get_item, get_items_for_user, get_monitorings_for_item
+from shared.db import get_item, get_items_for_user, get_monitorings_for_item, get_price_history
 from shared.models import AvailabilityStatus
 
 router = Router()
@@ -47,6 +49,9 @@ def _item_detail_keyboard(item_id: str) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(text="Rename", callback_data=f"RN:{item_id}"),
             InlineKeyboardButton(text="Check Now", callback_data=f"CN:{item_id}"),
+        ],
+        [
+            InlineKeyboardButton(text="📜 History", callback_data=f"HIST:{item_id}"),
         ],
         [
             InlineKeyboardButton(text="Delete Monitoring", callback_data=f"DM:{item_id}"),
@@ -96,4 +101,56 @@ async def handle_view_item(callback: CallbackQuery) -> None:
         parse_mode="HTML",
         reply_markup=_item_detail_keyboard(item_id),
     )
+    await callback.answer()
+
+
+_CHANGE_EMOJI = {
+    "PRICE_DOWN": "📉",
+    "PRICE_UP": "📈",
+    "OUT_OF_STOCK": "❌",
+    "BACK_IN_STOCK": "✅",
+}
+
+
+def _format_history(entries: list) -> str:
+    if not entries:
+        return "No price changes recorded yet for this item."
+    lines: list[str] = ["<b>Price History (last 10 changes)</b>", ""]
+    for entry in reversed(entries):
+        ts = entry.checked_at_shop_id.split("#")[0]
+        try:
+            date_str = datetime.fromisoformat(ts).strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            date_str = ts
+        emoji = _CHANGE_EMOJI.get(entry.change_type, "🔄")
+        if entry.change_type in ("PRICE_DOWN", "PRICE_UP") and entry.old_price and entry.new_price:
+            detail = f"{entry.old_price.amount} {entry.old_price.currency} → {entry.new_price.amount} {entry.new_price.currency}"
+        elif entry.change_type == "BACK_IN_STOCK":
+            detail = "back in stock" + (f" at {entry.new_price.amount} {entry.new_price.currency}" if entry.new_price else "")
+        elif entry.change_type == "OUT_OF_STOCK":
+            detail = "went out of stock"
+        else:
+            detail = entry.change_type
+        lines.append(f"{emoji} <b>{date_str}</b> — {_esc(entry.shop_name)}")
+        lines.append(f"   {detail}")
+        lines.append("")
+    return "\n".join(lines).rstrip()
+
+
+@router.callback_query(F.data.startswith("HIST:"))
+async def handle_history(callback: CallbackQuery) -> None:
+    user_id = str(callback.from_user.id)
+    item_id = callback.data[len("HIST:"):]
+
+    item = get_item(user_id, item_id)
+    if item is None:
+        await callback.answer("Item not found.", show_alert=True)
+        return
+
+    entries = get_price_history(item_id, limit=10)
+    text = f"<b>{_esc(item.name)}</b>\n\n" + _format_history(entries)
+    back_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="⬅️ Back", callback_data=f"VIEW:{item_id}"),
+    ]])
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=back_keyboard)
     await callback.answer()

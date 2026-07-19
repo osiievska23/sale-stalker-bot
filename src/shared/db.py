@@ -12,7 +12,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from shared.config import settings
-from shared.models import ConversationState, ConversationStep, Item, Monitoring, User
+from shared.models import AvailabilityStatus, ConversationState, ConversationStep, Item, Monitoring, Price, PriceHistoryEntry, User
 
 # boto3 returns DynamoDB Numbers as Decimal; ensure consistent rounding context.
 import decimal
@@ -270,3 +270,44 @@ def delete_state(telegram_user_id: str) -> None:
     _table("conversation_state").delete_item(
         Key={"telegram_user_id": telegram_user_id}
     )
+
+
+# ── Price History Repository ───────────────────────────────────────────────────
+
+def put_price_history(entry: PriceHistoryEntry) -> None:
+    record: dict = {
+        "item_id": entry.item_id,
+        "checked_at_shop_id": entry.checked_at_shop_id,
+        "shop_id": entry.shop_id,
+        "shop_name": entry.shop_name,
+        "change_type": entry.change_type,
+        "availability_status": entry.availability_status.value,
+    }
+    if entry.old_price is not None:
+        record["old_price"] = {"amount": entry.old_price.amount, "currency": entry.old_price.currency}
+    if entry.new_price is not None:
+        record["new_price"] = {"amount": entry.new_price.amount, "currency": entry.new_price.currency}
+    _table("price_history").put_item(Item=record)
+
+
+def get_price_history(item_id: str, limit: int = 10) -> list[PriceHistoryEntry]:
+    response = _table("price_history").query(
+        KeyConditionExpression=Key("item_id").eq(item_id),
+        ScanIndexForward=False,
+        Limit=limit,
+    )
+    entries = []
+    for rec in response.get("Items", []):
+        old_p = Price(**rec["old_price"]) if "old_price" in rec else None
+        new_p = Price(**rec["new_price"]) if "new_price" in rec else None
+        entries.append(PriceHistoryEntry(
+            item_id=rec["item_id"],
+            checked_at_shop_id=rec["checked_at_shop_id"],
+            shop_id=rec["shop_id"],
+            shop_name=rec["shop_name"],
+            change_type=rec["change_type"],
+            old_price=old_p,
+            new_price=new_p,
+            availability_status=AvailabilityStatus(rec.get("availability_status", "UNKNOWN")),
+        ))
+    return entries

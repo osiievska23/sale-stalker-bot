@@ -116,6 +116,22 @@ Resources:
         - AttributeName: domain
           KeyType: HASH
 
+  PriceHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-price_history"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: item_id
+          AttributeType: S
+        - AttributeName: checked_at_shop_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: item_id
+          KeyType: HASH
+        - AttributeName: checked_at_shop_id
+          KeyType: RANGE
+
   # ── Lambda Layer ─────────────────────────────────────────────────────────────
 
   CommonLayer:
@@ -125,6 +141,8 @@ Resources:
       ContentUri: layers/common/
       CompatibleRuntimes:
         - python3.12
+    Metadata:
+      BuildMethod: python3.12
 
   # ── BotHandler Lambda ────────────────────────────────────────────────────────
 
@@ -152,7 +170,9 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref ConversationStateTable
         - DynamoDBCrudPolicy:
-            TableName: !Ref ShopsTable
+            TableName: !Ref MonitoringsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref PriceHistoryTable
         - Statement:
             - Effect: Allow
               Action: lambda:InvokeFunction
@@ -185,6 +205,8 @@ Resources:
             TableName: !Ref MonitoringsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ShopsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PriceHistoryTable
       Events:
         DailySchedule:
           Type: Schedule
