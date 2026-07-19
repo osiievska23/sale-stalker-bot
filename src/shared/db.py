@@ -232,6 +232,17 @@ def delete_monitoring(item_id: str, shop_id: str) -> None:
     _table("monitorings").delete_item(Key={"item_id": item_id, "shop_id": shop_id})
 
 
+def scan_all_monitorings() -> list[Monitoring]:
+    table = _table("monitorings")
+    items: list[dict] = []
+    response = table.scan()
+    items.extend(response.get("Items", []))
+    while "LastEvaluatedKey" in response:
+        response = table.scan(ExclusiveStartKey=response["LastEvaluatedKey"])
+        items.extend(response.get("Items", []))
+    return [Monitoring(**rec) for rec in items]
+
+
 # ── ConversationState Repository ──────────────────────────────────────────────
 
 def get_state(telegram_user_id: str) -> ConversationState | None:
