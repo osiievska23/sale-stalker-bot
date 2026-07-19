@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import gc
+import logging
 import re
 from urllib.parse import urlparse
+
+log = logging.getLogger(__name__)
 
 import httpx
 from playwright.async_api import async_playwright, Browser, BrowserContext, Page
@@ -40,17 +44,36 @@ SITE_SELECTORS: dict[str, str] = {
 }
 
 _browser: Browser | None = None
+_playwright = None
 
 
 async def _get_browser() -> Browser:
-    global _browser
+    global _browser, _playwright
     if _browser is None or not _browser.is_connected():
-        pw = await async_playwright().__aenter__()
-        _browser = await pw.chromium.launch(
+        _playwright = await async_playwright().__aenter__()
+        _browser = await _playwright.chromium.launch(
             headless=True,
             args=["--no-sandbox", "--disable-dev-shm-usage"],
         )
     return _browser
+
+
+async def close_browser() -> None:
+    global _browser, _playwright
+    if _browser is not None:
+        await _browser.close()
+        _browser = None
+    if _playwright is not None:
+        await _playwright.stop()
+        _playwright = None
+        # Playwright stops its Node.js subprocess via asyncio, which schedules
+        # transport cleanup with call_soon(). Give the loop a chance to drain
+        # those callbacks, then force-GC any remaining transport objects while
+        # the loop is still open so their __del__ doesn't fire on a closed loop.
+        import asyncio
+        await asyncio.sleep(0.25)
+        gc.collect()
+        await asyncio.sleep(0)
 
 
 def _domain(url: str) -> str:
@@ -96,25 +119,29 @@ class GenericScraper:
         ) as client:
             resp = await client.get(url)
             if resp.status_code == 403:
-                import logging
-                logging.getLogger(__name__).warning("403 from %s — skipping retry", url)
+                log.warning("httpx_403", extra={"action": "httpx_403", "url": url})
                 resp.raise_for_status()
             resp.raise_for_status()
             return resp.text
 
     async def _try_httpx(self, url: str, css_class: str | None) -> ScrapedProduct | None:
+        log.debug("httpx_pass", extra={"action": "httpx_pass", "url": url})
         try:
             html = await self._fetch(url)
-        except Exception:
+        except Exception as exc:
+            log.debug("httpx_failed: %s", exc, extra={"action": "httpx_failed", "url": url})
             return None
 
         if is_challenge_page(html):
+            log.debug("challenge_page_detected", extra={"action": "challenge_page_detected", "url": url})
             return None
 
         price = extract_price_static(html, css_class)
         if not price:
+            log.debug("httpx_no_price", extra={"action": "httpx_no_price", "url": url})
             return None
 
+        log.info("httpx_scraped", extra={"action": "httpx_scraped", "url": url})
         return ScrapedProduct(
             shop_name=_shop_label(url),
             product_name=extract_name_static(html),
@@ -208,6 +235,7 @@ class GenericScraper:
         return AvailabilityStatus.IN_STOCK
 
     async def _try_playwright(self, url: str, css_class: str | None) -> ScrapedProduct:
+        log.info("playwright_pass", extra={"action": "playwright_pass", "url": url})
         shop = _shop_label(url)
         browser = await _get_browser()
         context: BrowserContext = await browser.new_context(
@@ -224,6 +252,7 @@ class GenericScraper:
             html = await page.content()
 
             if is_challenge_page(html):
+                log.warning("playwright_challenge_page", extra={"action": "playwright_challenge_page", "url": url})
                 return ScrapedProduct(shop_name=shop, product_name=None, price=None,
                                       availability=AvailabilityStatus.UNKNOWN)
 
@@ -237,6 +266,11 @@ class GenericScraper:
                 name = extract_name_static(html)
 
             availability = await self._browser_availability(page) if price else AvailabilityStatus.UNKNOWN
+
+            if price:
+                log.info("playwright_scraped", extra={"action": "playwright_scraped", "url": url})
+            else:
+                log.warning("playwright_no_price", extra={"action": "playwright_no_price", "url": url})
 
             return ScrapedProduct(shop_name=shop, product_name=name, price=price,
                                   availability=availability)
@@ -253,5 +287,6 @@ class GenericScraper:
             result = await self._try_httpx(url, css_class)
             if result:
                 return result
+            log.info("httpx_fallback_to_playwright", extra={"action": "httpx_fallback_to_playwright", "url": url})
 
         return await self._try_playwright(url, css_class)

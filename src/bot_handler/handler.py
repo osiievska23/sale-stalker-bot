@@ -19,7 +19,9 @@ from bot_handler.conversations.rename_item import router as rename_item_router
 from bot_handler.middleware import UserUpsertMiddleware
 from shared.config import settings
 from shared.db import delete_state
+from shared.log import setup_logging
 
+setup_logging()
 logger = logging.getLogger(__name__)
 
 router = Router()
@@ -39,6 +41,7 @@ dp.include_router(my_monitorings_router)
 async def handle_start(message: Message) -> None:
     user_id = str(message.from_user.id)
     delete_state(user_id)
+    logger.info("start_command", extra={"action": "start_command", "telegram_user_id": user_id})
     name = message.from_user.first_name or "there"
     await message.answer(
         f"👋 Hi, {name}! I monitor product prices for you.\n\n"
@@ -51,6 +54,7 @@ async def handle_start(message: Message) -> None:
 async def handle_cancel(message: Message) -> None:
     user_id = str(message.from_user.id)
     delete_state(user_id)
+    logger.info("cancel_command", extra={"action": "cancel_command", "telegram_user_id": user_id})
     await message.answer("Action cancelled. You're back to the main menu.")
 
 
