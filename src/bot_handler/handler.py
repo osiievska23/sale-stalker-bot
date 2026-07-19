@@ -4,6 +4,7 @@ from aiogram import Dispatcher, Router
 from aiogram.filters import Command
 from aiogram.types import Message
 
+from bot_handler.commands.check_now import router as check_now_router
 from bot_handler.commands.my_monitorings import router as my_monitorings_router
 from bot_handler.conversations.add_shop import router as add_shop_router
 from bot_handler.conversations.create_monitoring import router as create_monitoring_router
@@ -17,6 +18,7 @@ router = Router()
 dp = Dispatcher()
 dp.update.outer_middleware(UserUpsertMiddleware())
 dp.include_router(router)
+dp.include_router(check_now_router)
 dp.include_router(add_shop_router)
 dp.include_router(delete_shop_router)
 dp.include_router(rename_item_router)

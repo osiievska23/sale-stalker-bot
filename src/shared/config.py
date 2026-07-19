@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     SCRAPE_CONCURRENCY: int = 10
     MANUAL_CHECK_COOLDOWN_MINUTES: int = 10
     AWS_LAMBDA_FUNCTION_NAME: str = "local"
+    DAILY_MONITOR_FUNCTION_NAME: str = ""
 
 
 settings = Settings()
