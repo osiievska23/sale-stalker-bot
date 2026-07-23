@@ -1,5 +1,50 @@
+# Environment / secrets
 .env
-.venv/
+.env.*
+!.env.example
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Test / coverage
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# Type checkers / linters
+.mypy_cache/
+.ruff_cache/
+
+# SAM / CloudFormation build artifacts
+.aws-sam/
+samconfig.toml
+packaged.yaml
+
+# Local DynamoDB / Docker volumes
+local/.dynamodb/
+local/**/data/
+
+# IDE / editor
+.idea/
+*.swp
+*.swo
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
