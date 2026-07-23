@@ -13,7 +13,9 @@
       "Bash(git status *)",
       "Bash(git rev-list *)",
       "Bash(git merge *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(apt list *)",
+      "Bash(command -v pipx)"
     ]
   }
 }
