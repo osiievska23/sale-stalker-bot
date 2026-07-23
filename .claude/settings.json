@@ -10,7 +10,10 @@
       "Bash(.venv/bin/pytest tests/unit/test_models.py tests/unit/test_config.py tests/unit/scrapers/test_base.py tests/unit/scrapers/test_generic.py -v)",
       "Bash(PYTHONPATH=src python -m pytest tests/unit/ -v)",
       "Bash(.venv/bin/pytest tests/unit/test_my_monitorings.py -v)",
-      "Bash(git status *)"
+      "Bash(git status *)",
+      "Bash(git rev-list *)",
+      "Bash(git merge *)",
+      "Bash(git push *)"
     ]
   }
 }
