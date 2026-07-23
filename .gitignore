@@ -36,11 +36,16 @@ packaged.yaml
 # Local DynamoDB / Docker volumes
 local/.dynamodb/
 local/**/data/
+plan/
 
 # IDE / editor
 .idea/
 *.swp
 *.swo
+
+# Planning docs / Claude Code local config
+plan/
+.claude/
 
 # OS cruft
 .DS_Store
