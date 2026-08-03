@@ -1,6 +1,7 @@
 # Top-level dev dependencies (not deployed to Lambda)
 pytest
 pytest-asyncio
+python-dotenv
 moto[dynamodb]
 httpx
 aiogram>=3.0
