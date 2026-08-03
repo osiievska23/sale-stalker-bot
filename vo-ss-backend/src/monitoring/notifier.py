@@ -47,5 +47,13 @@ def format_no_change_notification(item_name: str) -> str:
     return f"✅ Checked <b>{_esc(item_name)}</b> — no changes."
 
 
+def format_sweep_summary(shops_checked: int, price_changes_detected: int, issues: int) -> str:
+    parts = [f"Checked {shops_checked} shop(s)"]
+    parts.append(f"{price_changes_detected} price change(s)" if price_changes_detected else "no price changes")
+    if issues:
+        parts.append(f"{issues} issue(s)")
+    return "✅ Daily monitoring finished. " + ", ".join(parts) + "."
+
+
 async def send_notification(telegram_user_id: str, text: str) -> None:
     await send_message(chat_id=telegram_user_id, text=text, parse_mode="HTML")

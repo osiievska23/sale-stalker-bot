@@ -108,7 +108,8 @@ class TestPriceChanged:
 
         with patch("sweep.handler.scrape_urls_batch", new=AsyncMock(return_value=[_result("800")])):
             with patch("monitoring.apply_result.send_notification", new_callable=AsyncMock):
-                await run_sweep()
+                with patch("sweep.handler.send_notification", new_callable=AsyncMock):
+                    await run_sweep()
 
         updated = get_monitorings_for_item("i1")[0]
         assert updated.current_price.amount == Decimal("800")
@@ -119,7 +120,8 @@ class TestPriceChanged:
 
         with patch("sweep.handler.scrape_urls_batch", new=AsyncMock(return_value=[_result("800")])):
             with patch("monitoring.apply_result.send_notification", new_callable=AsyncMock):
-                stats = await run_sweep()
+                with patch("sweep.handler.send_notification", new_callable=AsyncMock):
+                    stats = await run_sweep()
 
         assert stats.shops_checked == 1
         assert stats.price_changes_detected == 1
@@ -134,7 +136,8 @@ class TestNoChange:
 
         with patch("sweep.handler.scrape_urls_batch", new=AsyncMock(return_value=[_result("500")])):
             with patch("monitoring.apply_result.send_notification", new_callable=AsyncMock) as mock_notify:
-                stats = await run_sweep()
+                with patch("sweep.handler.send_notification", new_callable=AsyncMock):
+                    stats = await run_sweep()
 
         mock_notify.assert_not_called()
         assert stats.price_changes_detected == 0
@@ -147,7 +150,8 @@ class TestContentFailure:
 
         error_result = {"status": "ERROR", "error_message": "No price found"}
         with patch("sweep.handler.scrape_urls_batch", new=AsyncMock(return_value=[error_result])):
-            stats = await run_sweep()
+            with patch("sweep.handler.send_notification", new_callable=AsyncMock):
+                stats = await run_sweep()
 
         updated = get_monitorings_for_item("i1")[0]
         assert updated.availability_status == AvailabilityStatus.UNKNOWN
@@ -163,7 +167,8 @@ class TestScraperUnavailable:
 
         with patch("sweep.handler.scrape_urls_batch", new=AsyncMock(side_effect=ScraperUnavailableError("down"))):
             with patch("sweep.handler.enqueue_retry", new_callable=AsyncMock) as mock_enqueue:
-                stats = await run_sweep()
+                with patch("sweep.handler.send_notification", new_callable=AsyncMock):
+                    stats = await run_sweep()
 
         assert mock_enqueue.call_count == 2
         assert stats.retries_enqueued == 2
@@ -178,3 +183,63 @@ class TestEmpty:
         assert stats.price_changes_detected == 0
         assert stats.scrape_errors == 0
         assert stats.retries_enqueued == 0
+
+
+class TestSweepSummaryNotification:
+    async def test_no_change_sends_summary_with_no_price_changes(self, tables):
+        create_item(_item())
+        create_monitoring(_monitoring(price_amount="500"))
+
+        with patch("sweep.handler.scrape_urls_batch", new=AsyncMock(return_value=[_result("500")])):
+            with patch("monitoring.apply_result.send_notification", new_callable=AsyncMock):
+                with patch("sweep.handler.send_notification", new_callable=AsyncMock) as mock_summary:
+                    await run_sweep()
+
+        mock_summary.assert_called_once_with(
+            "u1", "✅ Daily monitoring finished. Checked 1 shop(s), no price changes."
+        )
+
+    async def test_price_change_sends_summary_with_change_count(self, tables):
+        create_item(_item())
+        create_monitoring(_monitoring(price_amount="1000"))
+
+        with patch("sweep.handler.scrape_urls_batch", new=AsyncMock(return_value=[_result("800")])):
+            with patch("monitoring.apply_result.send_notification", new_callable=AsyncMock):
+                with patch("sweep.handler.send_notification", new_callable=AsyncMock) as mock_summary:
+                    await run_sweep()
+
+        mock_summary.assert_called_once_with(
+            "u1", "✅ Daily monitoring finished. Checked 1 shop(s), 1 price change(s)."
+        )
+
+    async def test_scrape_error_sends_summary_with_issue_count(self, tables):
+        create_item(_item())
+        create_monitoring(_monitoring(price_amount="1000"))
+
+        error_result = {"status": "ERROR", "error_message": "No price found"}
+        with patch("sweep.handler.scrape_urls_batch", new=AsyncMock(return_value=[error_result])):
+            with patch("sweep.handler.send_notification", new_callable=AsyncMock) as mock_summary:
+                await run_sweep()
+
+        mock_summary.assert_called_once_with(
+            "u1", "✅ Daily monitoring finished. Checked 0 shop(s), no price changes, 1 issue(s)."
+        )
+
+    async def test_two_users_get_separate_summaries(self, tables):
+        create_item(_item(item_id="i1", user_id="u1"))
+        create_item(_item(item_id="i2", user_id="u2"))
+        create_monitoring(_monitoring(shop_id="s1", item_id="i1", user_id="u1", price_amount="1000"))
+        create_monitoring(_monitoring(shop_id="s1", item_id="i2", user_id="u2", price_amount="1000"))
+
+        with patch(
+            "sweep.handler.scrape_urls_batch",
+            new=AsyncMock(return_value=[_result("800"), _result("1000")]),
+        ):
+            with patch("monitoring.apply_result.send_notification", new_callable=AsyncMock):
+                with patch("sweep.handler.send_notification", new_callable=AsyncMock) as mock_summary:
+                    await run_sweep()
+
+        assert mock_summary.call_count == 2
+        calls = {call.args[0]: call.args[1] for call in mock_summary.call_args_list}
+        assert calls["u1"] == "✅ Daily monitoring finished. Checked 1 shop(s), 1 price change(s)."
+        assert calls["u2"] == "✅ Daily monitoring finished. Checked 1 shop(s), no price changes."
