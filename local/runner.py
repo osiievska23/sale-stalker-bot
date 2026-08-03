@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """
-Local bot runner — polling mode. Imports the same src/ handlers used in Lambda.
+Local bot runner — polling mode. Imports the same vo-ss-backend/src handlers used in Lambda.
+Points at the local scraper (SCRAPER_BASE_URL=http://localhost:8080 in local/.env.local) —
+same code path as production, just talking to the Dockerized scraper instead of a tunnel.
 
 Usage:
-    cp local/.env.local.example local/.env.local   # fill in BOT_TOKEN
-    PYTHONPATH=src python local/runner.py
+    cp local/.env.local.example local/.env.local   # fill in BOT_TOKEN, SCRAPER_AUTH_TOKEN
+    docker compose -f local/docker-compose.yml up -d
+    python local/runner.py
 """
 import asyncio
 import os
@@ -14,7 +17,7 @@ from dotenv import load_dotenv
 
 load_dotenv("local/.env.local")
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "vo-ss-backend", "src"))
 
 from aiogram import Bot
 

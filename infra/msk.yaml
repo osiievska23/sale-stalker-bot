@@ -1,0 +1,53 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  MSK Serverless cluster for the price-monitoring-bot retry queue.
+  Deployed as a SEPARATE stack from template.yaml on purpose: cluster
+  create/delete takes many minutes and this is slow-changing infrastructure —
+  routine code-only deploys of the backend Lambdas should never have to
+  reconcile this resource graph. Deploy once with:
+    aws cloudformation deploy --template-file infra/msk.yaml \
+      --stack-name price-monitoring-bot-msk --capabilities CAPABILITY_IAM
+  then feed the exported outputs (bootstrap brokers, security group, subnet
+  ids) into template.yaml's KafkaBootstrapServers / KafkaSecurityGroupId /
+  KafkaSubnetIds parameters at deploy time.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: At least two subnets in different AZs, in VpcId.
+
+Resources:
+  MSKSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allows Lambdas in the same VPC to reach MSK Serverless
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 9098
+          ToPort: 9098
+          SourceSecurityGroupId: !GetAtt MSKSecurityGroup.GroupId
+
+  MSKCluster:
+    Type: AWS::MSK::ServerlessCluster
+    Properties:
+      ClusterName: price-monitoring-bot-retry-queue
+      VpcConfigs:
+        - SubnetIds: !Ref SubnetIds
+          SecurityGroupIds:
+            - !Ref MSKSecurityGroup
+      ClientAuthentication:
+        Sasl:
+          Iam:
+            Enabled: true
+
+Outputs:
+  BootstrapBrokers:
+    Description: Bootstrap broker string — feed into template.yaml's KafkaBootstrapServers parameter
+    Value: !GetAtt MSKCluster.BootstrapBrokerStringSaslIam
+  SecurityGroupId:
+    Value: !Ref MSKSecurityGroup
+  SubnetIds:
+    Value: !Join [",", !Ref SubnetIds]

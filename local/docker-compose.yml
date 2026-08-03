@@ -17,5 +17,30 @@ services:
     depends_on:
       - dynamodb-local
 
+  redpanda:
+    image: redpandadata/redpanda:latest
+    container_name: redpanda
+    ports:
+      - "9092:9092"
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --overprovisioned
+      - --node-id=0
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+
+  scraper:
+    build:
+      context: ../vo-ss-scrapper
+      dockerfile: Dockerfile
+    container_name: scraper
+    ports:
+      - "8080:8080"
+    environment:
+      - SCRAPER_AUTH_TOKEN=${SCRAPER_AUTH_TOKEN:-local-dev-token}
+      - SCRAPE_CONCURRENCY=10
+
 volumes:
   dynamodb-data:

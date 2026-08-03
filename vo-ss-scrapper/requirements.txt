@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+httpx[http2]
+playwright
+tenacity
+pydantic>=2.0
+pydantic-settings

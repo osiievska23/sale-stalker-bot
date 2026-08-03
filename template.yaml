@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Telegram Price Monitoring Bot
+Description: Telegram Price Monitoring Bot — backend (vo-ss-backend)
 
 Globals:
   Function:
@@ -16,6 +16,22 @@ Parameters:
   WebhookSecretToken:
     Type: String
     NoEcho: true
+  ScraperBaseUrl:
+    Type: String
+    Description: Base URL of the vo-ss-scrapper service (e.g. the Cloudflare Tunnel hostname for the home machine).
+  ScraperAuthToken:
+    Type: String
+    NoEcho: true
+    Description: Shared bearer token backend uses to authenticate to vo-ss-scrapper.
+  KafkaBootstrapServers:
+    Type: String
+    Description: Bootstrap broker string for the MSK Serverless cluster (provisioned separately — see infra/msk.yaml).
+  KafkaSecurityGroupId:
+    Type: String
+    Description: Security group ID that can reach the MSK Serverless cluster.
+  KafkaSubnetIds:
+    Type: CommaDelimitedList
+    Description: VPC subnet IDs (matching the MSK cluster's VPC) for Lambdas that talk to Kafka.
 
 Resources:
   # ── DynamoDB Tables ──────────────────────────────────────────────────────────
@@ -149,17 +165,24 @@ Resources:
   BotHandler:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: src/bot_handler/
+      CodeUri: vo-ss-backend/src/bot_handler/
       Handler: handler.lambda_handler
-      Timeout: 30
+      Timeout: 120
       MemorySize: 256
       Layers:
         - !Ref CommonLayer
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref KafkaSecurityGroupId
+        SubnetIds: !Ref KafkaSubnetIds
       Environment:
         Variables:
           BOT_TOKEN: !Ref BotToken
           WEBHOOK_SECRET_TOKEN: !Ref WebhookSecretToken
-          DAILY_MONITOR_FUNCTION_NAME: !Ref DailyMonitor
+          SCRAPER_BASE_URL: !Ref ScraperBaseUrl
+          SCRAPER_AUTH_TOKEN: !Ref ScraperAuthToken
+          KAFKA_BOOTSTRAP_SERVERS: !Ref KafkaBootstrapServers
+          KAFKA_SECURITY_PROTOCOL: AWS_MSK_IAM
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref UsersTable
@@ -171,12 +194,15 @@ Resources:
             TableName: !Ref ConversationStateTable
         - DynamoDBCrudPolicy:
             TableName: !Ref MonitoringsTable
-        - DynamoDBReadPolicy:
+        - DynamoDBCrudPolicy:
             TableName: !Ref PriceHistoryTable
         - Statement:
             - Effect: Allow
-              Action: lambda:InvokeFunction
-              Resource: !GetAtt DailyMonitor.Arn
+              Action:
+                - kafka-cluster:Connect
+                - kafka-cluster:WriteData
+                - kafka-cluster:DescribeTopic
+              Resource: "*"
       Events:
         TelegramWebhook:
           Type: HttpApi
@@ -184,21 +210,29 @@ Resources:
             Path: /webhook
             Method: POST
 
-  # ── DailyMonitor Lambda ──────────────────────────────────────────────────────
+  # ── Sweep Lambda (daily cron; replaces DailyMonitor) ─────────────────────────
 
-  DailyMonitor:
+  Sweep:
     Type: AWS::Serverless::Function
     Properties:
-      PackageType: Image
+      CodeUri: vo-ss-backend/src/sweep/
+      Handler: handler.lambda_handler
       Timeout: 300
-      MemorySize: 1024
+      MemorySize: 256
+      Layers:
+        - !Ref CommonLayer
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref KafkaSecurityGroupId
+        SubnetIds: !Ref KafkaSubnetIds
       Environment:
         Variables:
           BOT_TOKEN: !Ref BotToken
-          SCRAPE_CONCURRENCY: "10"
+          SCRAPER_BASE_URL: !Ref ScraperBaseUrl
+          SCRAPER_AUTH_TOKEN: !Ref ScraperAuthToken
+          KAFKA_BOOTSTRAP_SERVERS: !Ref KafkaBootstrapServers
+          KAFKA_SECURITY_PROTOCOL: AWS_MSK_IAM
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref UsersTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ItemsTable
         - DynamoDBCrudPolicy:
@@ -207,14 +241,65 @@ Resources:
             TableName: !Ref ShopsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref PriceHistoryTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - kafka-cluster:Connect
+                - kafka-cluster:WriteData
+                - kafka-cluster:DescribeTopic
+              Resource: "*"
       Events:
         DailySchedule:
           Type: Schedule
           Properties:
             Schedule: cron(0 5 * * ? *)
-    Metadata:
-      DockerfilePath: src/daily_monitor/Dockerfile
-      DockerContext: .
+
+  # ── RetryConsumer Lambda (drains the Kafka retry-request topic) ─────────────
+
+  RetryConsumer:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: vo-ss-backend/src/retry_consumer/
+      Handler: handler.lambda_handler
+      Timeout: 60
+      MemorySize: 256
+      Layers:
+        - !Ref CommonLayer
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref KafkaSecurityGroupId
+        SubnetIds: !Ref KafkaSubnetIds
+      Environment:
+        Variables:
+          BOT_TOKEN: !Ref BotToken
+          SCRAPER_BASE_URL: !Ref ScraperBaseUrl
+          SCRAPER_AUTH_TOKEN: !Ref ScraperAuthToken
+          KAFKA_BOOTSTRAP_SERVERS: !Ref KafkaBootstrapServers
+          KAFKA_SECURITY_PROTOCOL: AWS_MSK_IAM
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ItemsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MonitoringsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShopsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PriceHistoryTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - kafka-cluster:Connect
+                - kafka-cluster:ReadData
+                - kafka-cluster:WriteData
+                - kafka-cluster:DescribeTopic
+                - kafka-cluster:AlterGroup
+                - kafka-cluster:DescribeGroup
+              Resource: "*"
+      Events:
+        RetryPoll:
+          Type: Schedule
+          Properties:
+            Schedule: rate(2 minutes)
 
 Outputs:
   WebhookUrl:
