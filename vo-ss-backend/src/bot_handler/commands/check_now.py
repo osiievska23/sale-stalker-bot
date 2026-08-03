@@ -8,6 +8,8 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery
 
 from monitoring.apply_result import apply_scrape_result
+from monitoring.notifier import format_no_change_notification, send_notification
+from monitoring.price_diff import ChangeType
 from shared.config import settings
 from shared.db import get_item, get_monitorings_for_item, update_item, update_monitoring
 from shared.kafka_producer import enqueue_retry
@@ -21,10 +23,17 @@ log = logging.getLogger(__name__)
 
 async def _trigger_check(item_id: str, item_name: str) -> None:
     monitorings = get_monitorings_for_item(item_id)
+    any_change = False
+    any_success = False
+    telegram_user_id: str | None = None
     for m in monitorings:
+        telegram_user_id = m.telegram_user_id
         try:
             scraped = await scrape_url(m.product_url)
-            await apply_scrape_result(m, item_name, scraped)
+            change_type = await apply_scrape_result(m, item_name, scraped)
+            any_success = True
+            if change_type != ChangeType.NO_CHANGE:
+                any_change = True
         except ScrapeFailedError:
             update_monitoring(m.model_copy(update={"availability_status": AvailabilityStatus.UNKNOWN}))
         except ScraperUnavailableError:
@@ -34,6 +43,9 @@ async def _trigger_check(item_id: str, item_name: str) -> None:
                 "check_now_failed",
                 extra={"action": "check_now_failed", "item_id": item_id, "shop_id": m.shop_id},
             )
+
+    if any_success and not any_change and telegram_user_id is not None:
+        await send_notification(telegram_user_id, format_no_change_notification(item_name))
 
 
 @router.callback_query(F.data.startswith("CN:"))

@@ -43,5 +43,9 @@ def format_notification(event: PriceChangeEvent, item_name: str) -> str:
     return ""
 
 
+def format_no_change_notification(item_name: str) -> str:
+    return f"✅ Checked <b>{_esc(item_name)}</b> — no changes."
+
+
 async def send_notification(telegram_user_id: str, text: str) -> None:
     await send_message(chat_id=telegram_user_id, text=text, parse_mode="HTML")

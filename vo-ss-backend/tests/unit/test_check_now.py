@@ -338,6 +338,35 @@ class TestTriggerCheckScrapeOutcomes:
         updated = get_monitorings_for_item("i1")[0]
         assert updated.availability_status == AvailabilityStatus.UNKNOWN
 
+    async def test_no_price_change_sends_no_change_notification(self, tables):
+        from decimal import Decimal
+
+        from bot_handler.commands.check_now import _trigger_check
+        from shared.db import create_monitoring
+        from shared.models import AvailabilityStatus, Monitoring, Price
+        from shared.scraper_client import ScrapedProduct
+
+        _seed_item(item_id="i1")
+        create_monitoring(Monitoring(
+            shop_id="s1", item_id="i1", telegram_user_id=_USER_STR,
+            shop_name="TestShop", product_url="https://testshop.ua/p",
+            current_price=Price(amount=Decimal("1000"), currency="UAH"),
+            availability_status=AvailabilityStatus.IN_STOCK,
+        ))
+
+        scraped = ScrapedProduct(
+            shop_name="TestShop", product_name="Test",
+            price=Price(amount=Decimal("1000"), currency="UAH"),
+            availability=AvailabilityStatus.IN_STOCK,
+        )
+        with patch("bot_handler.commands.check_now.scrape_url", new=AsyncMock(return_value=scraped)), \
+             patch("bot_handler.commands.check_now.send_notification", new_callable=AsyncMock) as mock_notify:
+            await _trigger_check("i1", "PlayStation 5")
+
+        mock_notify.assert_called_once()
+        assert mock_notify.call_args.args[0] == _USER_STR
+        assert "no changes" in mock_notify.call_args.args[1].lower()
+
     async def test_scraper_unavailable_enqueues_retry(self, tables):
         from decimal import Decimal
 
