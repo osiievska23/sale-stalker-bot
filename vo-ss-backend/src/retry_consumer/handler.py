@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from monitoring.apply_result import apply_scrape_result
-from retry_consumer.kafka_client import poll_batch
+from retry_consumer.sqs_client import poll_batch
 from shared.config import settings
 from shared.db import update_monitoring
-from shared.kafka_producer import enqueue_dead_letter, enqueue_retry
+from shared.sqs_producer import enqueue_dead_letter, enqueue_retry
 from shared.log import setup_logging
 from shared.models import AvailabilityStatus, Monitoring
 from shared.scraper_client import ScrapeFailedError, ScraperUnavailableError, scrape_url

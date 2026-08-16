@@ -22,10 +22,10 @@ class TestSettingsDefaults:
         from shared.config import Settings
         assert Settings().DYNAMODB_TABLE_PREFIX == ""
 
-    def test_kafka_security_protocol_default(self, monkeypatch):
-        monkeypatch.delenv("KAFKA_SECURITY_PROTOCOL", raising=False)
+    def test_sqs_endpoint_default_is_none(self, monkeypatch):
+        monkeypatch.delenv("SQS_ENDPOINT_URL", raising=False)
         from shared.config import Settings
-        assert Settings().KAFKA_SECURITY_PROTOCOL == "PLAINTEXT"
+        assert Settings().SQS_ENDPOINT_URL is None
 
     def test_retry_max_attempts_default(self, monkeypatch):
         monkeypatch.delenv("RETRY_MAX_ATTEMPTS", raising=False)

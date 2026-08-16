@@ -13,7 +13,7 @@ from shared.log import setup_logging
 from shared.models import AvailabilityStatus, Monitoring
 from shared.scraper_client import ScraperUnavailableError, result_to_scraped_product, scrape_urls_batch
 from shared.scrape_retry_schema import ScrapeRetryMessage
-from shared.kafka_producer import enqueue_retry
+from shared.sqs_producer import enqueue_retry
 
 setup_logging()
 log = logging.getLogger(__name__)

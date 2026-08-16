@@ -2,33 +2,31 @@ from __future__ import annotations
 
 import logging
 
-from aiokafka import AIOKafkaProducer
+import boto3
 
 from shared.config import settings
-from shared.kafka_auth import kafka_client_kwargs
 from shared.scrape_retry_schema import ScrapeRetryMessage
 
 log = logging.getLogger(__name__)
 
 
-async def _send(topic: str, message: ScrapeRetryMessage) -> None:
-    producer = AIOKafkaProducer(
-        bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS,
-        **kafka_client_kwargs(),
+def get_sqs_client():
+    kwargs: dict = {"region_name": settings.AWS_DEFAULT_REGION}
+    if settings.SQS_ENDPOINT_URL:
+        kwargs["endpoint_url"] = settings.SQS_ENDPOINT_URL
+    return boto3.client("sqs", **kwargs)
+
+
+def _send(queue_url: str, message: ScrapeRetryMessage, delay_seconds: int = 0) -> None:
+    get_sqs_client().send_message(
+        QueueUrl=queue_url,
+        MessageBody=message.model_dump_json(),
+        DelaySeconds=delay_seconds,
     )
-    await producer.start()
-    try:
-        await producer.send_and_wait(
-            topic,
-            key=message.kafka_key().encode(),
-            value=message.model_dump_json().encode(),
-        )
-    finally:
-        await producer.stop()
 
 
-async def enqueue_retry(message: ScrapeRetryMessage) -> None:
-    await _send(settings.KAFKA_RETRY_TOPIC, message)
+async def enqueue_retry(message: ScrapeRetryMessage, delay_seconds: int = 0) -> None:
+    _send(settings.SQS_RETRY_QUEUE_URL, message, delay_seconds)
     log.info(
         "retry_enqueued",
         extra={
@@ -42,7 +40,7 @@ async def enqueue_retry(message: ScrapeRetryMessage) -> None:
 
 
 async def enqueue_dead_letter(message: ScrapeRetryMessage) -> None:
-    await _send(settings.KAFKA_DEAD_LETTER_TOPIC, message)
+    _send(settings.SQS_DEAD_LETTER_QUEUE_URL, message)
     log.warning(
         "retry_dead_lettered",
         extra={

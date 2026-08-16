@@ -12,7 +12,7 @@ from monitoring.notifier import format_no_change_notification, send_notification
 from monitoring.price_diff import ChangeType
 from shared.config import settings
 from shared.db import get_item, get_monitorings_for_item, update_item, update_monitoring
-from shared.kafka_producer import enqueue_retry
+from shared.sqs_producer import enqueue_retry
 from shared.models import AvailabilityStatus
 from shared.scraper_client import ScrapeFailedError, ScraperUnavailableError, scrape_url
 from shared.scrape_retry_schema import ScrapeRetryMessage

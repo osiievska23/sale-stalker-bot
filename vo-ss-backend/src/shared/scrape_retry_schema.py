@@ -7,10 +7,6 @@ from pydantic import BaseModel
 
 from shared.models import AvailabilityStatus, Monitoring, Price
 
-KAFKA_RETRY_TOPIC = "scrape-retry-requests"
-KAFKA_DEAD_LETTER_TOPIC = "scrape-retry-dead-letter"
-CONSUMER_GROUP_ID = "scrape-retry-consumer-v1"
-
 # attempt_count -> minimum minutes elapsed since last_attempted_at before retrying again
 BACKOFF_SCHEDULE_MINUTES = {1: 2, 2: 5, 3: 15, 4: 30}
 BACKOFF_DEFAULT_MINUTES = 60
@@ -30,9 +26,6 @@ class ScrapeRetryMessage(BaseModel):
     attempt_count: int = 0
     first_enqueued_at: datetime
     last_attempted_at: datetime | None = None
-
-    def kafka_key(self) -> str:
-        return f"{self.item_id}#{self.shop_id}"
 
     def backoff_elapsed_minutes(self) -> int:
         return BACKOFF_SCHEDULE_MINUTES.get(self.attempt_count, BACKOFF_DEFAULT_MINUTES)

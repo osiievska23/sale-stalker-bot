@@ -32,19 +32,14 @@ services:
     depends_on:
       - dynamodb-local
 
-  redpanda:
-    image: redpandadata/redpanda:latest
-    container_name: redpanda
+  elasticmq:
+    image: softwaremill/elasticmq-native:latest
+    container_name: elasticmq
     ports:
-      - "9092:9092"
-    command:
-      - redpanda
-      - start
-      - --smp=1
-      - --overprovisioned
-      - --node-id=0
-      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
-      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+      - "9324:9324"
+      - "9325:9325"
+    volumes:
+      - ./elasticmq.conf:/opt/elasticmq.conf
 
   scraper:
     build:

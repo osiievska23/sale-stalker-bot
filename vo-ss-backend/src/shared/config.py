@@ -16,11 +16,9 @@ class Settings(BaseSettings):
     SCRAPER_HTTP_TIMEOUT_SECONDS: float = 60.0
     SCRAPER_BATCH_HTTP_TIMEOUT_SECONDS: float = 90.0
 
-    KAFKA_BOOTSTRAP_SERVERS: str = ""
-    KAFKA_RETRY_TOPIC: str = "scrape-retry-requests"
-    KAFKA_DEAD_LETTER_TOPIC: str = "scrape-retry-dead-letter"
-    # "PLAINTEXT" for local Redpanda; "AWS_MSK_IAM" for MSK Serverless in AWS.
-    KAFKA_SECURITY_PROTOCOL: str = "PLAINTEXT"
+    SQS_RETRY_QUEUE_URL: str = ""
+    SQS_DEAD_LETTER_QUEUE_URL: str = ""
+    SQS_ENDPOINT_URL: str | None = None
     AWS_DEFAULT_REGION: str = "us-east-1"
     RETRY_MAX_ATTEMPTS: int = 10
 

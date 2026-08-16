@@ -21,7 +21,7 @@ from shared.db import (
     get_state,
     put_state,
 )
-from shared.kafka_producer import enqueue_retry
+from shared.sqs_producer import enqueue_retry
 from shared.models import (
     AvailabilityStatus,
     ConversationState,

@@ -23,17 +23,22 @@ Parameters:
     Type: String
     NoEcho: true
     Description: Shared bearer token backend uses to authenticate to vo-ss-scrapper.
-  KafkaBootstrapServers:
-    Type: String
-    Description: Bootstrap broker string for the MSK Serverless cluster (provisioned separately — see infra/msk.yaml).
-  KafkaSecurityGroupId:
-    Type: String
-    Description: Security group ID that can reach the MSK Serverless cluster.
-  KafkaSubnetIds:
-    Type: CommaDelimitedList
-    Description: VPC subnet IDs (matching the MSK cluster's VPC) for Lambdas that talk to Kafka.
 
 Resources:
+  # ── SQS Queues (scrape-retry queue + dead-letter) ─────────────────────────────
+
+  RetryQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-scrape-retry-requests"
+      MessageRetentionPeriod: 1209600
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-scrape-retry-dead-letter"
+      MessageRetentionPeriod: 1209600
+
   # ── DynamoDB Tables ──────────────────────────────────────────────────────────
 
   UsersTable:
@@ -171,18 +176,13 @@ Resources:
       MemorySize: 256
       Layers:
         - !Ref CommonLayer
-      VpcConfig:
-        SecurityGroupIds:
-          - !Ref KafkaSecurityGroupId
-        SubnetIds: !Ref KafkaSubnetIds
       Environment:
         Variables:
           BOT_TOKEN: !Ref BotToken
           WEBHOOK_SECRET_TOKEN: !Ref WebhookSecretToken
           SCRAPER_BASE_URL: !Ref ScraperBaseUrl
           SCRAPER_AUTH_TOKEN: !Ref ScraperAuthToken
-          KAFKA_BOOTSTRAP_SERVERS: !Ref KafkaBootstrapServers
-          KAFKA_SECURITY_PROTOCOL: AWS_MSK_IAM
+          SQS_RETRY_QUEUE_URL: !Ref RetryQueue
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref UsersTable
@@ -196,13 +196,8 @@ Resources:
             TableName: !Ref MonitoringsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref PriceHistoryTable
-        - Statement:
-            - Effect: Allow
-              Action:
-                - kafka-cluster:Connect
-                - kafka-cluster:WriteData
-                - kafka-cluster:DescribeTopic
-              Resource: "*"
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt RetryQueue.QueueName
       Events:
         TelegramWebhook:
           Type: HttpApi
@@ -221,17 +216,12 @@ Resources:
       MemorySize: 256
       Layers:
         - !Ref CommonLayer
-      VpcConfig:
-        SecurityGroupIds:
-          - !Ref KafkaSecurityGroupId
-        SubnetIds: !Ref KafkaSubnetIds
       Environment:
         Variables:
           BOT_TOKEN: !Ref BotToken
           SCRAPER_BASE_URL: !Ref ScraperBaseUrl
           SCRAPER_AUTH_TOKEN: !Ref ScraperAuthToken
-          KAFKA_BOOTSTRAP_SERVERS: !Ref KafkaBootstrapServers
-          KAFKA_SECURITY_PROTOCOL: AWS_MSK_IAM
+          SQS_RETRY_QUEUE_URL: !Ref RetryQueue
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ItemsTable
@@ -241,20 +231,15 @@ Resources:
             TableName: !Ref ShopsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref PriceHistoryTable
-        - Statement:
-            - Effect: Allow
-              Action:
-                - kafka-cluster:Connect
-                - kafka-cluster:WriteData
-                - kafka-cluster:DescribeTopic
-              Resource: "*"
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt RetryQueue.QueueName
       Events:
         DailySchedule:
           Type: Schedule
           Properties:
             Schedule: cron(0 5 * * ? *)
 
-  # ── RetryConsumer Lambda (drains the Kafka retry-request topic) ─────────────
+  # ── RetryConsumer Lambda (drains the SQS retry queue) ────────────────────────
 
   RetryConsumer:
     Type: AWS::Serverless::Function
@@ -265,17 +250,13 @@ Resources:
       MemorySize: 256
       Layers:
         - !Ref CommonLayer
-      VpcConfig:
-        SecurityGroupIds:
-          - !Ref KafkaSecurityGroupId
-        SubnetIds: !Ref KafkaSubnetIds
       Environment:
         Variables:
           BOT_TOKEN: !Ref BotToken
           SCRAPER_BASE_URL: !Ref ScraperBaseUrl
           SCRAPER_AUTH_TOKEN: !Ref ScraperAuthToken
-          KAFKA_BOOTSTRAP_SERVERS: !Ref KafkaBootstrapServers
-          KAFKA_SECURITY_PROTOCOL: AWS_MSK_IAM
+          SQS_RETRY_QUEUE_URL: !Ref RetryQueue
+          SQS_DEAD_LETTER_QUEUE_URL: !Ref DeadLetterQueue
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ItemsTable
@@ -285,16 +266,12 @@ Resources:
             TableName: !Ref ShopsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref PriceHistoryTable
-        - Statement:
-            - Effect: Allow
-              Action:
-                - kafka-cluster:Connect
-                - kafka-cluster:ReadData
-                - kafka-cluster:WriteData
-                - kafka-cluster:DescribeTopic
-                - kafka-cluster:AlterGroup
-                - kafka-cluster:DescribeGroup
-              Resource: "*"
+        - SQSPollerPolicy:
+            QueueName: !GetAtt RetryQueue.QueueName
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt RetryQueue.QueueName
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt DeadLetterQueue.QueueName
       Events:
         RetryPoll:
           Type: Schedule
