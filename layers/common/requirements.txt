@@ -1,4 +1,6 @@
 httpx
+aiogram>=3.0
+price-parser
 pydantic>=2.0
 pydantic-settings
 aws-lambda-powertools

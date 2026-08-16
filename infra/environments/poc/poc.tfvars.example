@@ -1,0 +1,6 @@
+# Copy this file to poc.tfvars and keep account-specific or secret values there.
+# Terraform variable files are ignored by Git; this example must stay non-sensitive.
+
+aws_region       = "eu-central-1"
+project_name     = "sale-stalker"
+environment_name = "poc"

@@ -5,9 +5,8 @@ Points at the local scraper (SCRAPER_BASE_URL=http://localhost:8080 in local/.en
 same code path as production, just talking to the Dockerized scraper instead of a tunnel.
 
 Usage:
-    cp local/.env.local.example local/.env.local   # fill in BOT_TOKEN, SCRAPER_AUTH_TOKEN
-    docker compose -f local/docker-compose.yml up -d
-    python local/runner.py
+    task local:up
+    task local:bot
 """
 import asyncio
 import os

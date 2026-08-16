@@ -17,7 +17,7 @@ from bot_handler.conversations.delete_monitoring import router as delete_monitor
 from bot_handler.conversations.delete_shop import router as delete_shop_router
 from bot_handler.conversations.rename_item import router as rename_item_router
 from bot_handler.middleware import UserUpsertMiddleware
-from shared.config import settings
+from shared.config import get_bot_token, get_webhook_secret_token
 from shared.db import delete_state
 from shared.log import setup_logging
 
@@ -61,7 +61,7 @@ async def handle_cancel(message: Message) -> None:
 def lambda_handler(event: dict, context: object) -> dict:
     headers = event.get("headers", {})
     secret = headers.get("x-telegram-bot-api-secret-token", "")
-    if not secret or secret != settings.WEBHOOK_SECRET_TOKEN:
+    if not secret or secret != get_webhook_secret_token():
         return {"statusCode": 401}
 
     body: str = event.get("body", "")
@@ -71,7 +71,7 @@ def lambda_handler(event: dict, context: object) -> dict:
     update_data = json.loads(body)
 
     async def _process() -> None:
-        bot = Bot(token=settings.BOT_TOKEN)
+        bot = Bot(token=get_bot_token())
         try:
             update = Update.model_validate(update_data)
             await dp.feed_update(bot, update)

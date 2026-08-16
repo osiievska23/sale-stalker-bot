@@ -4,7 +4,7 @@ Run the retry-queue poll locally — drains the SQS retry queue and retries
 scrapes with backoff, same as the RetryConsumer Lambda does in production.
 
 Usage:
-    python local/scripts/run_retry_poll.py
+    task local:retry
 """
 import asyncio
 import logging
