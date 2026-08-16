@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!local/.env.local.example
 
 # Python
 __pycache__/
@@ -28,10 +29,15 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
-# SAM / CloudFormation build artifacts
-.aws-sam/
-samconfig.toml
-packaged.yaml
+# Terraform local/account-specific files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+infra/backend.*.hcl
+infra/environments/*/*.env
+!infra/environments/*/*.env.example
 
 # Local DynamoDB / Docker volumes
 local/.dynamodb/
@@ -43,8 +49,7 @@ plan/
 *.swp
 *.swo
 
-# Planning docs / Claude Code local config
-plan/
+# Claude Code local config
 .claude/
 
 # OS cruft

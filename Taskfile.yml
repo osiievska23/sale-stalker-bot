@@ -1,0 +1,230 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+vars:
+  ENVIRONMENT: poc
+  RUNTIME_DIR: infra/environments/{{.ENVIRONMENT}}
+  RUNTIME_BACKEND_CONFIG: infra/backend.{{.ENVIRONMENT}}.hcl
+  RUNTIME_TFVARS: '{{.RUNTIME_DIR}}/{{.ENVIRONMENT}}.tfvars'
+  PYTHON_BIN: .venv/bin/python
+  COMPOSE_FILE: local/docker-compose.yml
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  setup:
+    desc: Create the local Python environment and install development dependencies
+    preconditions:
+      - sh: command -v python3.12 >/dev/null
+        msg: python3.12 is required for local development.
+    cmds:
+      - python3.12 -m venv .venv
+      - '{{.PYTHON_BIN}} -m pip install --upgrade pip'
+      - '{{.PYTHON_BIN}} -m pip install --requirement vo-ss-backend/requirements.txt --requirement vo-ss-scrapper/requirements.txt'
+
+  test:
+    desc: Run backend and scraper tests that do not require live websites
+    deps: [test:backend, test:scraper]
+
+  test:backend:
+    desc: Run backend tests
+    dir: vo-ss-backend
+    preconditions:
+      - sh: test -x ../{{.PYTHON_BIN}}
+        msg: Run task setup first.
+    cmds:
+      - ../{{.PYTHON_BIN}} -m pytest -q
+
+  test:scraper:
+    desc: Run scraper tests without live website checks
+    dir: vo-ss-scrapper
+    preconditions:
+      - sh: test -x ../{{.PYTHON_BIN}}
+        msg: Run task setup first.
+    cmds:
+      - ../{{.PYTHON_BIN}} -m pytest -q --ignore=tests/test_scraper_live.py
+
+  test:scraper:live:
+    desc: Run scraper tests against live websites
+    dir: vo-ss-scrapper
+    preconditions:
+      - sh: test -x ../{{.PYTHON_BIN}}
+        msg: Run task setup first.
+    cmds:
+      - ../{{.PYTHON_BIN}} -m pytest -v tests/test_scraper_live.py
+
+  build:artifacts:
+    desc: Build the backend Lambda ZIP and common dependency layer
+    preconditions:
+      - sh: command -v python3.12 >/dev/null
+        msg: python3.12 is required to build Lambda artifacts.
+      - sh: command -v zip >/dev/null
+        msg: zip is required to build Lambda artifacts.
+    cmds:
+      - ./scripts/build_lambda_artifacts.sh
+
+  terraform:fmt:
+    desc: Format Terraform configuration
+    cmds:
+      - terraform fmt -recursive infra
+
+  terraform:fmt:check:
+    desc: Check Terraform formatting
+    cmds:
+      - terraform fmt -check -recursive infra
+
+  terraform:validate:
+    desc: Validate the initialized runtime Terraform stack
+    preconditions:
+      - sh: command -v terraform >/dev/null
+        msg: Terraform must be installed and on PATH.
+      - sh: test -d '{{.RUNTIME_DIR}}/.terraform'
+        msg: Initialize the runtime Terraform stack first.
+    cmds:
+      - terraform -chdir={{.RUNTIME_DIR}} validate
+
+  local:config:
+    desc: Validate the local Docker Compose configuration
+    preconditions:
+      - sh: command -v docker >/dev/null
+        msg: Docker must be installed and on PATH.
+    cmds:
+      - docker compose -f {{.COMPOSE_FILE}} config --quiet
+
+  local:up:
+    desc: Build and start local DynamoDB, SQS, and scraper services
+    preconditions:
+      - sh: command -v docker >/dev/null
+        msg: Docker must be installed and on PATH.
+    cmds:
+      - docker compose -f {{.COMPOSE_FILE}} up --detach --build
+
+  local:down:
+    desc: Stop local services
+    preconditions:
+      - sh: command -v docker >/dev/null
+        msg: Docker must be installed and on PATH.
+    cmds:
+      - docker compose -f {{.COMPOSE_FILE}} down
+
+  local:logs:
+    desc: Follow local service logs
+    preconditions:
+      - sh: command -v docker >/dev/null
+        msg: Docker must be installed and on PATH.
+    cmds:
+      - docker compose -f {{.COMPOSE_FILE}} logs --follow
+
+  local:bot:
+    desc: Run the Telegram bot locally in polling mode
+    preconditions:
+      - sh: test -x '{{.PYTHON_BIN}}'
+        msg: Run task setup first.
+    cmds:
+      - '{{.PYTHON_BIN}} local/runner.py'
+
+  local:sweep:
+    desc: Run the daily monitoring sweep locally
+    preconditions:
+      - sh: test -x '{{.PYTHON_BIN}}'
+        msg: Run task setup first.
+    cmds:
+      - '{{.PYTHON_BIN}} local/scripts/run_daily_sweep.py'
+
+  local:retry:
+    desc: Poll and process the local retry queue
+    preconditions:
+      - sh: test -x '{{.PYTHON_BIN}}'
+        msg: Run task setup first.
+    cmds:
+      - '{{.PYTHON_BIN}} local/scripts/run_retry_poll.py'
+
+  check:
+    desc: Run local pre-push validation
+    deps: [test, terraform:fmt:check, terraform:validate, local:config]
+    cmds:
+      - task: build:artifacts
+
+  runtime:check:
+    internal: true
+    dotenv:
+      - '{{.RUNTIME_DIR}}/{{.ENVIRONMENT}}.env'
+    preconditions:
+      - sh: command -v terraform >/dev/null
+        msg: Terraform must be installed and on PATH.
+      - sh: test -f '{{.RUNTIME_BACKEND_CONFIG}}'
+        msg: Create {{.RUNTIME_BACKEND_CONFIG}} from the matching .example file.
+      - sh: test -f '{{.RUNTIME_TFVARS}}'
+        msg: 'Missing Terraform variables file: {{.RUNTIME_TFVARS}}.'
+      - sh: test -n "$AWS_REGION"
+        msg: Set AWS_REGION in {{.RUNTIME_DIR}}/{{.ENVIRONMENT}}.env.
+      - sh: test -n "$TF_VAR_bot_token_parameter_name"
+        msg: Set TF_VAR_bot_token_parameter_name in the runtime env file.
+      - sh: test -n "$TF_VAR_webhook_secret_token_parameter_name"
+        msg: Set TF_VAR_webhook_secret_token_parameter_name in the runtime env file.
+      - sh: test -n "$TF_VAR_scraper_base_url"
+        msg: Set TF_VAR_scraper_base_url in the runtime env file.
+      - sh: test -n "$TF_VAR_scraper_auth_token_parameter_name"
+        msg: Set TF_VAR_scraper_auth_token_parameter_name in the runtime env file.
+  runtime:init:
+    desc: Initialize the {{.ENVIRONMENT}} runtime Terraform stack
+    deps: [runtime:check]
+    cmds:
+      - terraform -chdir={{.RUNTIME_DIR}} init -backend-config=../../backend.{{.ENVIRONMENT}}.hcl
+
+  runtime:plan:
+    desc: Create a Terraform plan for the {{.ENVIRONMENT}} runtime stack
+    deps: [runtime:check]
+    dotenv:
+      - '{{.RUNTIME_DIR}}/{{.ENVIRONMENT}}.env'
+    preconditions:
+      - sh: test -f build/backend.zip
+        msg: Run task build:artifacts before planning the runtime stack.
+      - sh: test -f build/common-layer.zip
+        msg: Run task build:artifacts before planning the runtime stack.
+    cmds:
+      - task: runtime:init
+      - terraform -chdir={{.RUNTIME_DIR}} plan -var-file={{.ENVIRONMENT}}.tfvars -out=tfplan
+
+  runtime:apply:
+    internal: true
+    dotenv:
+      - '{{.RUNTIME_DIR}}/{{.ENVIRONMENT}}.env'
+    cmds:
+      - terraform -chdir={{.RUNTIME_DIR}} apply -auto-approve tfplan
+
+  deploy:
+    desc: Build Lambda artifacts and create a reviewable runtime plan
+    cmds:
+      - task: build:artifacts
+      - task: runtime:plan
+
+  deploy:apply:
+    desc: Apply the saved {{.ENVIRONMENT}} runtime deployment plan
+    preconditions:
+      - sh: test -f '{{.RUNTIME_DIR}}/tfplan'
+        msg: Run task deploy to create and review the runtime plan first.
+    cmds:
+      - task: runtime:apply
+      - terraform -chdir={{.RUNTIME_DIR}} output
+
+  runtime:destroy:plan:
+    desc: Create a destruction plan for the {{.ENVIRONMENT}} runtime stack
+    deps: [runtime:check]
+    dotenv:
+      - '{{.RUNTIME_DIR}}/{{.ENVIRONMENT}}.env'
+    cmds:
+      - task: runtime:init
+      - terraform -chdir={{.RUNTIME_DIR}} plan -destroy -var-file={{.ENVIRONMENT}}.tfvars -out=destroy.tfplan
+
+  destroy:
+    desc: Destroy the {{.ENVIRONMENT}} runtime stack
+    prompt: This permanently destroys the {{.ENVIRONMENT}} runtime resources. Continue?
+    cmds:
+      - task: runtime:destroy:plan
+      - terraform -chdir={{.RUNTIME_DIR}} apply -auto-approve destroy.tfplan

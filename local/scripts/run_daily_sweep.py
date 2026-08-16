@@ -4,7 +4,7 @@ Run the daily sweep locally — scans all monitorings and hits the local scraper
 same as the Sweep Lambda does in production.
 
 Usage:
-    python local/scripts/run_daily_sweep.py
+    task local:sweep
 """
 import asyncio
 import logging

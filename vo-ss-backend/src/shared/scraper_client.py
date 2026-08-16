@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 from pydantic import BaseModel
 
-from shared.config import settings
+from shared.config import get_scraper_auth_token, settings
 from shared.models import AvailabilityStatus, Price
 
 
@@ -27,7 +27,7 @@ class ScrapedProduct(BaseModel):
 
 
 def _headers() -> dict:
-    return {"Authorization": f"Bearer {settings.SCRAPER_AUTH_TOKEN}"}
+    return {"Authorization": f"Bearer {get_scraper_auth_token()}"}
 
 
 def result_to_scraped_product(result: dict) -> ScrapedProduct:

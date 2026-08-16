@@ -21,7 +21,7 @@ decimal.getcontext().rounding = ROUND_HALF_UP
 
 def get_dynamodb_resource():
     kwargs: dict = {
-        "region_name": os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
+        "region_name": os.environ.get("AWS_DEFAULT_REGION") or os.environ.get("AWS_REGION", "us-east-1"),
     }
     if settings.DYNAMODB_ENDPOINT:
         kwargs["endpoint_url"] = settings.DYNAMODB_ENDPOINT
