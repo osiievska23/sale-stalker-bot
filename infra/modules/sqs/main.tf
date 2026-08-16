@@ -4,6 +4,6 @@ resource "aws_sqs_queue" "retry" {
 }
 
 resource "aws_sqs_queue" "dead_letter" {
-  name                      = "${var.name_prefix}-scrape-retry-dead-letter"
+  name                      = "${var.name_prefix}-scrape-retry-dlq"
   message_retention_seconds = 1209600
 }
